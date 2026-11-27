@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Voos DJI → KML</title>
+<meta name="theme-color" content="#0f1720">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Voos DJI">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header>
+  <h1>Voos DJI <span>→ KML</span></h1>
+  <button id="btnSettings" class="icon" aria-label="Configurações">⚙︎</button>
+</header>
+
+<main>
+  <section class="pick">
+    <label class="big-btn" for="file">Escolher registros de voo</label>
+    <input type="file" id="file" accept=".txt,text/plain" multiple hidden>
+    <p class="hint">No app Arquivos: <b>Neste iPhone › DJI Fly › FlightRecords</b> (drones antigos: <b>DJI GO 4</b>). Os arquivos se chamam <code>DJIFlightRecord_AAAA-MM-DD_[hh-mm-ss].txt</code>. Pode marcar vários.</p>
+  </section>
+
+  <section id="setupWarn" class="warn" hidden>
+    Para logs de drones recentes (DJI Fly, versão 13+), configure o endereço do repassador em ⚙︎. Logs antigos funcionam sem isso.
+  </section>
+
+  <section id="mapWrap" hidden>
+    <div id="map"></div>
+    <div id="legend"></div>
+  </section>
+
+  <section id="allBar" class="all-bar" hidden>
+    <span id="allInfo"></span>
+    <button id="btnAllKml">KML com todos</button>
+  </section>
+
+  <section id="flights"></section>
+</main>
+
+<dialog id="dlgSettings">
+  <form method="dialog">
+    <h2>Configurações</h2>
+
+    <label>Endereço do repassador (Cloudflare Worker)
+      <input id="cfgProxy" type="url" placeholder="https://dji-keychain.SEU-USUARIO.workers.dev" autocomplete="off" autocapitalize="off" spellcheck="false">
+    </label>
+    <p class="small">Necessário só para logs criptografados (versão 13+). A chave de cada voo é buscada uma vez e fica guardada neste aparelho.</p>
+
+    <label>Colorir trajetória por
+      <select id="cfgColor">
+        <option value="height">Altura</option>
+        <option value="speed">Velocidade</option>
+        <option value="none">Cor única</option>
+      </select>
+    </label>
+
+    <label>Altitude no KML
+      <select id="cfgAlt">
+        <option value="absolute">Absoluta: terreno da decolagem + altura (recomendado)</option>
+        <option value="relativeToGround">Relativa ao solo sob cada ponto</option>
+        <option value="clampToGround">Colada no chão (2D)</option>
+      </select>
+    </label>
+    <p class="small">"Absoluta" consulta a elevação do ponto de decolagem na internet (Open-Meteo) e soma a altura do drone — fica certo mesmo em terreno com morro. Sem internet, cai para "relativa".</p>
+
+    <label>Pontos com setas de direção e dados a cada
+      <select id="cfgStep">
+        <option value="0">Não incluir</option>
+        <option value="1">1 s</option>
+        <option value="2">2 s</option>
+        <option value="5">5 s</option>
+        <option value="10">10 s</option>
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" id="cfgShowPts"> Pontos visíveis ao abrir o KML</label>
+    <label class="check"><input type="checkbox" id="cfgExtrude"> "Cortina" até o chão (Google Earth)</label>
+
+    <div class="row">
+      <button value="cancel" class="secondary" id="btnClearCache" type="button">Apagar chaves guardadas</button>
+      <button value="ok" id="btnSaveSettings">Salvar</button>
+    </div>
+    <p class="small muted" id="versionInfo"></p>
+  </form>
+</dialog>
+
+<template id="tplFlight">
+  <article class="flight">
+    <div class="f-head">
+      <div>
+        <div class="f-title"></div>
+        <div class="f-sub"></div>
+      </div>
+      <button class="f-show secondary" hidden>Ver no mapa</button>
+    </div>
+    <div class="f-status"></div>
+    <dl class="f-stats" hidden></dl>
+    <div class="f-actions" hidden>
+      <button data-act="share-kml">Compartilhar KML</button>
+      <button data-act="dl-kml" class="secondary">Baixar KML</button>
+      <button data-act="dl-geojson" class="secondary">GeoJSON</button>
+      <button data-act="dl-csv" class="secondary">Planilha CSV</button>
+    </div>
+    <details class="f-media" hidden>
+      <summary></summary>
+      <ol></ol>
+    </details>
+  </article>
+</template>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
