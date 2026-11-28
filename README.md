@@ -44,7 +44,7 @@ A API key fica só na Cloudflare, nunca no app nem no GitHub.
 2. Abra o app → ⚙︎ → cole o endereço do Worker → Salvar.
 
 ## Uso
-1. **Escolher registros de voo** → no app Arquivos: *Neste iPhone › DJI Fly › FlightRecords* (drones antigos: *DJI GO 4*). Pode marcar vários.
+1. **Abrir pasta FlightRecords** → no app Arquivos, entre em *Neste iPhone › DJI Fly* (drones antigos: *DJI GO 4*), toque na pasta *FlightRecords* e em **Abrir** (iOS 18.4+). O app lista todos os voos, ignora logs sem voo e processa sozinho os que ainda não foram processados neste aparelho. Também dá para escolher arquivos avulsos.
 2. O app mostra mapa, resumo e lista de fotos e vídeos com horário — útil para casar com as fotos (a hora da foto no EXIF é a mesma).
 3. **Compartilhar KML** abre a folha de compartilhamento (Google Earth, Guru Maps, WhatsApp, Arquivos…). Com mais de um voo aparece **KML com todos**.
 

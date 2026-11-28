@@ -4,7 +4,7 @@ import {
   fmtTime, fmtDateTime, fmtDuration, fmt, cardinal, RAMP_COLORS,
 } from "./flight.js";
 
-const APP_VERSION = "1.0.0";
+const APP_VERSION = "1.1.0";
 const nf = fmt.nf;
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Sao_Paulo";
 const $ = (s, el = document) => el.querySelector(s);
@@ -18,7 +18,7 @@ const store = {
   keys() { try { return Object.keys(localStorage); } catch { return []; } },
 };
 
-const DEFAULTS = { proxy: "", colorBy: "height", altitudeMode: "absolute", sampleStep: 2, showPoints: false, extrude: false };
+const DEFAULTS = { proxy: "", colorBy: "height", altitudeMode: "absolute", sampleStep: 2, showPoints: false, extrude: false, autoNew: true };
 let cfg = { ...DEFAULTS, ...store.get("cfg", {}) };
 const opts = () => ({ tz: TZ, colorBy: cfg.colorBy, altitudeMode: cfg.altitudeMode, sampleStep: +cfg.sampleStep, showPoints: cfg.showPoints, extrude: cfg.extrude });
 
@@ -30,6 +30,7 @@ function fillSettings() {
   $("#cfgAlt").value = cfg.altitudeMode;
   $("#cfgStep").value = String(cfg.sampleStep);
   $("#cfgShowPts").checked = cfg.showPoints;
+  $("#cfgAuto").checked = cfg.autoNew;
   $("#cfgExtrude").checked = cfg.extrude;
   const n = store.keys().filter((k) => k.startsWith("kc:")).length;
   $("#versionInfo").textContent = `Versão ${APP_VERSION} — ${n} voo(s) com chave guardada neste aparelho. Fuso: ${TZ}.`;
@@ -42,6 +43,7 @@ $("#btnSaveSettings").onclick = () => {
     altitudeMode: $("#cfgAlt").value,
     sampleStep: +$("#cfgStep").value,
     showPoints: $("#cfgShowPts").checked,
+    autoNew: $("#cfgAuto").checked,
     extrude: $("#cfgExtrude").checked,
   };
   store.set("cfg", cfg);
@@ -49,8 +51,8 @@ $("#btnSaveSettings").onclick = () => {
   redrawAll();
 };
 $("#btnClearCache").onclick = () => {
-  if (!confirm("Apagar as chaves de voo guardadas? Logs criptografados precisarão de internet de novo.")) return;
-  store.keys().filter((k) => k.startsWith("kc:") || k.startsWith("elev:")).forEach((k) => store.del(k));
+  if (!confirm("Apagar as chaves de voo guardadas e o histórico de voos processados? Logs criptografados precisarão de internet de novo.")) return;
+  store.keys().filter((k) => k.startsWith("kc:") || k.startsWith("elev:") || k.startsWith("hist:")).forEach((k) => store.del(k));
   fillSettings();
 };
 function updateSetupWarn() { $("#setupWarn").hidden = !!cfg.proxy; }
@@ -241,6 +243,8 @@ function renderEntry(entry) {
   }
 }
 
+function histKey(d) { return `hist:${d.aircraftSn || "x"}|${d.startTime}|${d.recordLineCount}`; }
+
 async function processFile(file) {
   const el = $("#tplFlight").content.firstElementChild.cloneNode(true);
   $("#flights").appendChild(el);
@@ -262,8 +266,10 @@ async function processFile(file) {
     } else frames = log.frames();
     status.textContent = "Montando trajetória…";
     entry.flight = buildFlight(log.details, frames, file.name);
+    const hk = histKey(log.details);
     if (log.free) log.free();
     if (cfg.altitudeMode === "absolute") entry.flight.groundElevation = await groundElevation(entry.flight);
+    store.set(hk, { at: Date.now(), name: file.name });
     entries.push(entry);
     entries.sort((a, b) => (a.flight.startT || 0) - (b.flight.startT || 0));
     renderEntry(entry);
@@ -305,6 +311,92 @@ $("#file").addEventListener("change", async (ev) => {
   ev.target.value = "";
   for (const f of files) await processFile(f);
 });
+
+// ---------- pasta inteira (iOS 18.4+) ----------
+const FR_NAME = /^DJIFlightRecord_.*\.txt$/i;
+let folderItems = [];
+
+$("#folder").addEventListener("change", async (ev) => {
+  const all = [...ev.target.files];
+  ev.target.value = "";
+  let files = all.filter((f) => FR_NAME.test(f.name));
+  if (!files.length) files = all.filter((f) => /\.txt$/i.test(f.name) && !/\/MCDat/i.test(f.webkitRelativePath || ""));
+  const box = $("#folderList");
+  box.hidden = false;
+  if (!files.length) {
+    $("#flTitle").textContent = all.length ? "Nenhum registro de voo nesta pasta" : "Pasta vazia ou sem acesso";
+    $("#flItems").innerHTML = `<li>Abra a pasta <b>FlightRecords</b> dentro de DJI Fly (ou DJI GO 4). Se o seletor não deixar escolher pasta, atualize o iOS (18.4 ou mais novo) ou use "escolher arquivos avulsos".</li>`;
+    $(".fl-actions", box).hidden = true;
+    return;
+  }
+  $(".fl-actions", box).hidden = false;
+  $("#flTitle").textContent = `Lendo ${files.length} registros…`;
+  $("#flItems").innerHTML = "";
+  folderItems = [];
+  const done = new Set(entries.filter((e) => e.file).map((e) => e.file.name + "|" + e.file.size));
+  for (const file of files) {
+    const it = { file };
+    try {
+      const log = new DJILog(new Uint8Array(await file.arrayBuffer()));
+      const d = log.details;
+      it.startT = Date.parse(d.startTime) || 0;
+      it.product = typeof d.productType === "string" ? d.productType : "";
+      it.totalTime = d.totalTime || 0;
+      it.maxHeight = d.maxHeight || 0;
+      it.photos = d.captureNum || 0;
+      it.version = log.version;
+      it.processed = store.get(histKey(d)) !== null;
+      if (log.free) log.free();
+    } catch (e) {
+      it.error = e?.message || String(e);
+    }
+    it.inSession = done.has(file.name + "|" + file.size);
+    // logs de quem só ligou o drone, sem voar
+    it.short = !it.error && it.totalTime < 10 && it.maxHeight < 1;
+    folderItems.push(it);
+  }
+  folderItems.sort((a, b) => (b.startT || 0) - (a.startT || 0));
+  renderFolderList();
+  const fresh = folderItems.filter(isNew);
+  if (cfg.autoNew && fresh.length) {
+    $("#flTitle").textContent = `${folderItems.length} registros — processando ${fresh.length} novo(s)…`;
+    await runFolder(fresh);
+  } else if (cfg.autoNew) {
+    $("#flTitle").textContent = `${folderItems.length} registros — nenhum voo novo. Marque os que quiser reprocessar.`;
+  }
+});
+
+const isNew = (it) => !it.error && !it.short && !it.processed && !it.inSession;
+
+function renderFolderList() {
+  const n = folderItems.filter(isNew).length;
+  $("#flTitle").textContent = `${folderItems.length} registros na pasta · ${n} novo(s)`;
+  $("#flItems").innerHTML = folderItems.map((it, i) => {
+    const when = it.startT ? fmtDateTime(it.startT, TZ) : it.file.name;
+    const tag = it.error ? `<span class="tag short">ilegível</span>` : it.short ? `<span class="tag short">sem voo</span>` : it.processed || it.inSession ? `<span class="tag done">já processado</span>` : `<span class="tag new">novo</span>`;
+    const sub = it.error ? it.error : `${it.product || "—"} · ${fmtDuration(it.totalTime)} · até ${nf(it.maxHeight, 0)} m${it.photos ? ` · ${it.photos} foto(s)` : ""}`;
+    return `<li class="${it.short || it.error ? "skip" : ""}"><input type="checkbox" data-i="${i}" ${isNew(it) ? "checked" : ""} ${it.error ? "disabled" : ""}><div><div>${when}${tag}</div><div class="fl-sub">${sub}</div></div></li>`;
+  }).join("");
+}
+
+async function runFolder(items) {
+  const btn = $("#flRun");
+  btn.disabled = true;
+  for (const it of items) {
+    await processFile(it.file);
+    it.inSession = true;
+  }
+  btn.disabled = false;
+  renderFolderList();
+  $("#flTitle").textContent += ` — ${items.length} processado(s)`;
+}
+
+$("#flRun").onclick = () => {
+  const sel = [...$("#flItems").querySelectorAll("input:checked")].map((c) => folderItems[+c.dataset.i]);
+  if (sel.length) runFolder(sel.sort((a, b) => (a.startT || 0) - (b.startT || 0)));
+};
+$("#flAllNew").onclick = () => $("#flItems").querySelectorAll("input[data-i]").forEach((c) => (c.checked = isNew(folderItems[+c.dataset.i])));
+$("#flClose").onclick = () => ($("#folderList").hidden = true);
 
 // ---------- offline ----------
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

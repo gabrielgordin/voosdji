@@ -23,13 +23,27 @@
 
 <main>
   <section class="pick">
-    <label class="big-btn" for="file">Escolher registros de voo</label>
+    <label class="big-btn" for="folder">Abrir pasta FlightRecords</label>
+    <input type="file" id="folder" webkitdirectory multiple hidden>
+    <p class="hint">Escolha a pasta <b>Neste iPhone › DJI Fly › FlightRecords</b> (drones antigos: <b>DJI GO 4</b>) e toque em <b>Abrir</b>. Os voos novos são processados sozinhos; o seletor costuma reabrir já nessa pasta.</p>
+    <label class="link-btn" for="file">ou escolher arquivos avulsos</label>
     <input type="file" id="file" accept=".txt,text/plain" multiple hidden>
-    <p class="hint">No app Arquivos: <b>Neste iPhone › DJI Fly › FlightRecords</b> (drones antigos: <b>DJI GO 4</b>). Os arquivos se chamam <code>DJIFlightRecord_AAAA-MM-DD_[hh-mm-ss].txt</code>. Pode marcar vários.</p>
   </section>
 
   <section id="setupWarn" class="warn" hidden>
     Para logs de drones recentes (DJI Fly, versão 13+), configure o endereço do repassador em ⚙︎. Logs antigos funcionam sem isso.
+  </section>
+
+  <section id="folderList" class="folder-list" hidden>
+    <div class="fl-head">
+      <b id="flTitle"></b>
+      <button id="flClose" class="secondary small-btn" type="button">Fechar</button>
+    </div>
+    <ul id="flItems"></ul>
+    <div class="fl-actions">
+      <button id="flAllNew" class="secondary" type="button">Marcar novos</button>
+      <button id="flRun" type="button">Processar marcados</button>
+    </div>
   </section>
 
   <section id="mapWrap" hidden>
@@ -80,11 +94,12 @@
         <option value="10">10 s</option>
       </select>
     </label>
+    <label class="check"><input type="checkbox" id="cfgAuto"> Ao abrir a pasta, processar os voos novos sozinho</label>
     <label class="check"><input type="checkbox" id="cfgShowPts"> Pontos visíveis ao abrir o KML</label>
     <label class="check"><input type="checkbox" id="cfgExtrude"> "Cortina" até o chão (Google Earth)</label>
 
     <div class="row">
-      <button value="cancel" class="secondary" id="btnClearCache" type="button">Apagar chaves guardadas</button>
+      <button value="cancel" class="secondary" id="btnClearCache" type="button">Apagar chaves e histórico</button>
       <button value="ok" id="btnSaveSettings">Salvar</button>
     </div>
     <p class="small muted" id="versionInfo"></p>
