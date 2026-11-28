@@ -51,6 +51,13 @@
     <div id="legend"></div>
   </section>
 
+  <section id="mediaBox" class="media-box" hidden>
+    <label class="big-btn alt" for="media">Adicionar fotos e vídeos da galeria</label>
+    <input type="file" id="media" accept="image/*,video/*" multiple hidden>
+    <p class="hint">Escolha as fotos e vídeos destes voos (pode ser o álbum inteiro do dia; o que não for dos voos é ignorado). No seletor de Fotos, toque em <b>Opções</b> e deixe a <b>Localização</b> ligada e o tamanho <b>Original/Real</b>, se aparecer. Depois use <b>Compartilhar KMZ com fotos</b>.</p>
+    <div id="mediaStatus" class="media-status"></div>
+  </section>
+
   <section id="allBar" class="all-bar" hidden>
     <span id="allInfo"></span>
     <button id="btnAllKml">KML com todos</button>
@@ -118,6 +125,7 @@
     <div class="f-status"></div>
     <dl class="f-stats" hidden></dl>
     <div class="f-actions" hidden>
+      <button data-act="share-kmz" hidden>Compartilhar KMZ com fotos</button>
       <button data-act="share-kml">Compartilhar KML</button>
       <button data-act="dl-kml" class="secondary">Baixar KML</button>
       <button data-act="dl-geojson" class="secondary">GeoJSON</button>

@@ -1,7 +1,7 @@
 // Cache do app para uso offline. Ao publicar mudanças, aumente VERSION.
-const VERSION = "voos-dji-1.1.0";
+const VERSION = "voos-dji-1.2.0";
 const SHELL = [
-  "./", "index.html", "manifest.webmanifest", "css/app.css", "js/app.js", "js/flight.js",
+  "./", "index.html", "manifest.webmanifest", "css/app.css", "js/app.js", "js/flight.js", "js/match.js", "js/media.js", "js/zip.js", "vendor/exifr.mjs",
   "vendor/dji_log_parser_js.mjs", "vendor/leaflet/leaflet.js", "vendor/leaflet/leaflet.css",
   "vendor/leaflet/images/layers.png", "vendor/leaflet/images/layers-2x.png",
   "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png",

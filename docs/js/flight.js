@@ -258,6 +258,19 @@ function pointTable(p, flight, opts, extra = []) {
     .join("")}</table>]]>`;
 }
 
+function mediaHtml(r) {
+  if (!r || !r.href) return "";
+  const m = r.media;
+  const how = { disparo: "casada com o disparo registrado", "gravação": "casado com a gravação registrada", "trajetória": "posicionada pelo horário na trajetória", gps: "posicionada pelo GPS da própria foto", ordem: "casada pela ordem dos arquivos (sem horário no arquivo)" }[r.how] || "";
+  const vid = m.kind === "video" ? `Vídeo ${esc(m.name)}${m.duration ? " — " + fmtDuration(m.duration) : ""}<br>` : "";
+  const w = r.w && r.h && r.h > r.w ? 300 : 480;
+  return `<a href="${r.href}"><img src="${r.href}" width="${w}" style="max-width:100%"></a><br><span style="font-size:11px;color:#666">${vid}${esc(m.name)} · ${how}</span><br>`;
+}
+const withMedia = (table, r) => (r && r.href ? table.replace("<![CDATA[", "<![CDATA[" + mediaHtml(r)) : table);
+function mediaIconStyle(r, scale = 1.6) {
+  return r && r.thumbHref ? `<Style><IconStyle><scale>${scale}</scale><Icon><href>${r.thumbHref}</href></Icon></IconStyle><LabelStyle><scale>0.7</scale></LabelStyle></Style>` : "";
+}
+
 const ICON_ARROW = "https://earth.google.com/images/kml-icons/track-directional/track-0.png";
 const ICON_PHOTO = "https://maps.google.com/mapfiles/kml/shapes/camera.png";
 const ICON_VIDEO = "https://maps.google.com/mapfiles/kml/shapes/movies.png";
@@ -314,21 +327,37 @@ ${scale ? `<br><br>Cores por ${scale.by === "speed" ? "velocidade" : "altura"}:<
   }
 
   // Fotos
-  if (flight.photos.length) {
-    k += `<Folder><name>Fotos (${flight.photos.length})</name>\n`;
+  const matches = flight.mediaMatches || [];
+  const byPhotoN = new Map(matches.filter((r) => r.photoN).map((r) => [r.photoN, r]));
+  const extraPhotos = matches.filter((r) => !r.photoN && r.media.kind === "photo");
+  if (flight.photos.length || extraPhotos.length) {
+    k += `<Folder><name>Fotos (${flight.photos.length + extraPhotos.length})</name>\n`;
     for (const p of flight.photos) {
-      k += `<Placemark><name>Foto ${String(p.n).padStart(2, "0")} — ${fmtTime(p.t, tz)}</name>${p.t ? `<TimeStamp><when>${iso(p.t)}</when></TimeStamp>` : ""}<description>${pointTable(p, flight, opts, [["Foto", `nº ${p.n} do voo`]])}</description><styleUrl>#${pre}photo</styleUrl><Point><altitudeMode>${am}</altitudeMode><coordinates>${coord(p, opts)}</coordinates></Point></Placemark>\n`;
+      const r = byPhotoN.get(p.n);
+      const nm = `Foto ${String(p.n).padStart(2, "0")} — ${fmtTime(p.t, tz)}${r ? " — " + r.media.name : ""}`;
+      k += `<Placemark><name>${esc(nm)}</name>${p.t ? `<TimeStamp><when>${iso(p.t)}</when></TimeStamp>` : ""}<description>${withMedia(pointTable(p, flight, opts, [["Foto", `nº ${p.n} do voo`]]), r)}</description>${r && r.thumbHref ? mediaIconStyle(r) : `<styleUrl>#${pre}photo</styleUrl>`}<Point><altitudeMode>${am}</altitudeMode><coordinates>${coord(p, opts)}</coordinates></Point></Placemark>\n`;
+    }
+    for (const r of extraPhotos) {
+      const p = r.point;
+      k += `<Placemark><name>${esc(r.media.name)}${p.t ? " — " + fmtTime(p.t, tz) : ""}</name>${p.t ? `<TimeStamp><when>${iso(p.t)}</when></TimeStamp>` : ""}<description>${withMedia(pointTable(p, flight, opts), r)}</description>${r.thumbHref ? mediaIconStyle(r) : `<styleUrl>#${pre}photo</styleUrl>`}<Point><altitudeMode>${am}</altitudeMode><coordinates>${coord(p, opts)}</coordinates></Point></Placemark>\n`;
     }
     k += `</Folder>\n`;
   }
 
   // Vídeos
-  if (flight.videos.length) {
-    k += `<Folder><name>Vídeos (${flight.videos.length})</name>\n`;
+  const byVideoN = new Map(matches.filter((r) => r.videoN).map((r) => [r.videoN, r]));
+  const extraVideos = matches.filter((r) => !r.videoN && r.media.kind === "video");
+  if (flight.videos.length || extraVideos.length) {
+    k += `<Folder><name>Vídeos (${flight.videos.length + extraVideos.length})</name>\n`;
+    for (const r of extraVideos) {
+      const p = r.point;
+      k += `<Placemark><name>${esc(r.media.name)}${p.t ? " — " + fmtTime(p.t, tz) : ""}</name><description>${withMedia(pointTable(p, flight, opts), r)}</description>${r.thumbHref ? mediaIconStyle(r) : `<styleUrl>#${pre}video</styleUrl>`}<Point><altitudeMode>${am}</altitudeMode><coordinates>${coord(p, opts)}</coordinates></Point></Placemark>\n`;
+    }
     for (const v of flight.videos) {
       const a = v.points[0], b = v.points[v.points.length - 1];
+      const r = byVideoN.get(v.n);
       const info = [["Vídeo", `nº ${v.n} — duração ${fmtDuration(v.duration)}`], ["Fim às", fmtTime(b.t, tz)]];
-      k += `<Placemark><name>Vídeo ${v.n} — início ${fmtTime(a.t, tz)}</name>${a.t ? `<TimeStamp><when>${iso(a.t)}</when></TimeStamp>` : ""}<description>${pointTable(a, flight, opts, info)}</description><styleUrl>#${pre}video</styleUrl><Point><altitudeMode>${am}</altitudeMode><coordinates>${coord(a, opts)}</coordinates></Point></Placemark>\n`;
+      k += `<Placemark><name>Vídeo ${v.n} — início ${fmtTime(a.t, tz)}${r ? " — " + esc(r.media.name) : ""}</name>${a.t ? `<TimeStamp><when>${iso(a.t)}</when></TimeStamp>` : ""}<description>${withMedia(pointTable(a, flight, opts, info), r)}</description>${r && r.thumbHref ? mediaIconStyle(r) : `<styleUrl>#${pre}video</styleUrl>`}<Point><altitudeMode>${am}</altitudeMode><coordinates>${coord(a, opts)}</coordinates></Point></Placemark>\n`;
       k += `<Placemark><name>Vídeo ${v.n} — fim ${fmtTime(b.t, tz)}</name><description>${pointTable(b, flight, opts, info)}</description><styleUrl>#${pre}videoEnd</styleUrl><Point><altitudeMode>${am}</altitudeMode><coordinates>${coord(b, opts)}</coordinates></Point></Placemark>\n`;
       k += `<Placemark><name>Vídeo ${v.n} — trecho gravado (${fmtDuration(v.duration)})</name><styleUrl>#${pre}videoLine</styleUrl><LineString><tessellate>1</tessellate><altitudeMode>${am}</altitudeMode><coordinates>${v.points.map((p) => coord(p, opts)).join(" ")}</coordinates></LineString></Placemark>\n`;
     }

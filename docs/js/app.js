@@ -3,8 +3,11 @@ import {
   buildFlight, toKML, toGeoJSON, toCSV, baseName, colorScale, colorSegments, samplePoints,
   fmtTime, fmtDateTime, fmtDuration, fmt, cardinal, RAMP_COLORS,
 } from "./flight.js";
+import { matchMedia, tzOffsetMs } from "./match.js";
+import { readMedia } from "./media.js";
+import { makeZip } from "./zip.js";
 
-const APP_VERSION = "1.1.0";
+const APP_VERSION = "1.2.0";
 const nf = fmt.nf;
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Sao_Paulo";
 const $ = (s, el = document) => el.querySelector(s);
@@ -109,13 +112,30 @@ function drawFlight(entry, fit = true) {
     const icon = L.divIcon({ className: "", iconSize: [14, 14], html: `<div style="transform:rotate(${p.course}deg);color:#fff;text-shadow:0 0 2px #000;font-size:13px;line-height:14px;text-align:center">▲</div>` });
     L.marker([p.lat, p.lon], { icon }).addTo(layerGroup).bindPopup(popupHtml(p));
   }
-  for (const p of f.photos)
-    L.marker([p.lat, p.lon], { icon: L.divIcon({ className: "photo-marker", html: String(p.n) }), zIndexOffset: 500 })
-      .addTo(layerGroup).bindPopup(popupHtml(p, [["Foto", `nº ${p.n}`]]));
+  const mm = f.mediaMatches || [];
+  const byN = new Map(mm.filter((r) => r.photoN).map((r) => [r.photoN, r]));
+  const imgTag = (r) => (r?.media.thumbUrl ? `<img src="${r.media.thumbUrl}" alt="">` : "");
+  for (const p of f.photos) {
+    const r = byN.get(p.n);
+    const icon = r?.media.thumbUrl
+      ? L.divIcon({ className: "photo-thumb", iconSize: [34, 26], html: "", })
+      : L.divIcon({ className: "photo-marker", html: String(p.n) });
+    const mk = L.marker([p.lat, p.lon], { icon, zIndexOffset: 500 }).addTo(layerGroup)
+      .bindPopup(imgTag(r) + popupHtml(p, [["Foto", `nº ${p.n}${r ? " — " + r.media.name : ""}`]]));
+    if (r?.media.thumbUrl) mk.on("add", () => { const el = mk.getElement(); if (el) el.style.backgroundImage = `url(${r.media.thumbUrl})`; });
+    if (r?.media.thumbUrl) { const el = mk.getElement(); if (el) el.style.backgroundImage = `url(${r.media.thumbUrl})`; }
+  }
+  for (const r of mm.filter((r) => !r.photoN && !r.videoN)) {
+    const mk = L.marker([r.point.lat, r.point.lon], { icon: L.divIcon({ className: "photo-thumb" + (r.media.kind === "video" ? " video" : ""), iconSize: [34, 26] }), zIndexOffset: 450 })
+      .addTo(layerGroup).bindPopup(imgTag(r) + `<b>${r.media.name}</b><br>${fmtTime(r.point.t, TZ)}`);
+    const el = mk.getElement(); if (el && r.media.thumbUrl) el.style.backgroundImage = `url(${r.media.thumbUrl})`;
+  }
+  const byV = new Map(mm.filter((r) => r.videoN).map((r) => [r.videoN, r]));
   for (const v of f.videos) {
-    const a = v.points[0];
-    L.marker([a.lat, a.lon], { icon: L.divIcon({ className: "video-marker", html: "▶" + v.n }), zIndexOffset: 600 })
-      .addTo(layerGroup).bindPopup(popupHtml(a, [["Vídeo", `nº ${v.n} — ${fmtDuration(v.duration)}`]]));
+    const a = v.points[0], r = byV.get(v.n);
+    const mk = L.marker([a.lat, a.lon], { icon: r?.media.thumbUrl ? L.divIcon({ className: "photo-thumb video", iconSize: [34, 26] }) : L.divIcon({ className: "video-marker", html: "▶" + v.n }), zIndexOffset: 600 })
+      .addTo(layerGroup).bindPopup(imgTag(r) + popupHtml(a, [["Vídeo", `nº ${v.n} — ${fmtDuration(v.duration)}${r ? " — " + r.media.name : ""}`]]));
+    const el = mk.getElement(); if (el && r?.media.thumbUrl) el.style.backgroundImage = `url(${r.media.thumbUrl})`;
   }
   L.marker([f.home.lat, f.home.lon], { icon: L.divIcon({ className: "home-marker", html: "H" }), zIndexOffset: 700 }).addTo(layerGroup).bindPopup(`Decolagem — ${fmtTime(f.startT, TZ)}`);
 
@@ -181,7 +201,7 @@ function optsFor(entry) {
 }
 
 // ---------- exportação ----------
-const MIME = { kml: "application/vnd.google-earth.kml+xml", geojson: "application/geo+json", csv: "text/csv" };
+const MIME = { kmz: "application/vnd.google-earth.kmz", kml: "application/vnd.google-earth.kml+xml", geojson: "application/geo+json", csv: "text/csv" };
 function makeFile(text, name, ext) { return new File([text], `${name}.${ext}`, { type: MIME[ext] }); }
 function download(file) {
   const url = URL.createObjectURL(file);
@@ -197,8 +217,18 @@ async function share(file) {
   }
   download(file);
 }
+function kmzBytes(flights, o) {
+  const files = [];
+  for (const f of flights)
+    for (const r of f.mediaMatches || []) {
+      if (r.media.photo) files.push({ name: r.href, data: r.media.photo.bytes });
+      if (r.media.thumb) files.push({ name: r.thumbHref, data: r.media.thumb.bytes });
+    }
+  return makeZip([{ name: "doc.kml", data: toKML(flights.length === 1 ? flights[0] : flights, o) }, ...files]);
+}
 function exportEntry(entry, act) {
   const f = entry.flight, o = optsFor(entry), name = baseName(f, TZ);
+  if (act === "share-kmz") return share(makeFile(kmzBytes([f], o), name + "_fotos", "kmz"));
   if (act === "share-kml") return share(makeFile(toKML(f, o), name, "kml"));
   if (act === "dl-kml") return download(makeFile(toKML(f, o), name, "kml"));
   if (act === "dl-geojson") return download(makeFile(toGeoJSON(f, o), name, "geojson"));
@@ -230,14 +260,20 @@ function renderEntry(entry) {
     (s.batteryStart ? stat("Bateria", `${s.batteryStart}% → ${s.batteryEnd}%`) : "");
   $(".f-actions", el).hidden = false;
   $(".f-show", el).hidden = false;
+  const nMedia = (f.mediaMatches || []).length;
+  const kmzBtn = $("[data-act=share-kmz]", el);
+  kmzBtn.hidden = !nMedia;
+  kmzBtn.textContent = `Compartilhar KMZ com ${nMedia} foto(s)/vídeo(s)`;
+  $("[data-act=share-kml]", el).className = nMedia ? "secondary" : "";
 
   const media = $(".f-media", el);
   if (f.photos.length || f.videos.length) {
     media.hidden = false;
     $("summary", media).textContent = `Lista de fotos e vídeos (${f.photos.length + f.videos.length})`;
     const items = [
-      ...f.photos.map((p) => ({ t: p.t ?? 0, html: `<b>Foto ${p.n}</b> — ${fmtTime(p.t, TZ)} · ${nf(p.height, 0)} m · proa ${cardinal(p.heading)} · câmera ${nf(p.gimbalPitch, 0)}°` })),
-      ...f.videos.map((v) => ({ t: v.points[0].t ?? 0, html: `<b>Vídeo ${v.n}</b> — ${fmtTime(v.points[0].t, TZ)} a ${fmtTime(v.points.at(-1).t, TZ)} (${fmtDuration(v.duration)})` })),
+      ...f.photos.map((p) => { const r = (f.mediaMatches || []).find((x) => x.photoN === p.n); return { t: p.t ?? 0, html: `<b>Foto ${p.n}</b> — ${fmtTime(p.t, TZ)} · ${nf(p.height, 0)} m · proa ${cardinal(p.heading)} · câmera ${nf(p.gimbalPitch, 0)}°${r ? ` · <b>${r.media.name}</b>` : ""}` }; }),
+      ...f.videos.map((v) => { const r = (f.mediaMatches || []).find((x) => x.videoN === v.n); return { t: v.points[0].t ?? 0, html: `<b>Vídeo ${v.n}</b> — ${fmtTime(v.points[0].t, TZ)} a ${fmtTime(v.points.at(-1).t, TZ)} (${fmtDuration(v.duration)})${r ? ` · <b>${r.media.name}</b>` : ""}` }; }),
+      ...(f.mediaMatches || []).filter((r) => !r.photoN && !r.videoN).map((r) => ({ t: r.point.t ?? 0, html: `<b>${r.media.name}</b> — ${fmtTime(r.point.t, TZ)} (${r.how === "gps" ? "pelo GPS da foto" : "pelo horário"})` })),
     ].sort((a, b) => a.t - b.t);
     $("ol", media).innerHTML = items.map((i) => `<li>${i.html}</li>`).join("");
   }
@@ -276,6 +312,7 @@ async function processFile(file) {
     $(".f-show", el).onclick = () => { drawFlight(entry); $("#mapWrap").scrollIntoView({ behavior: "smooth" }); };
     $(".f-actions", el).onclick = (ev) => { const act = ev.target?.dataset?.act; if (act) exportEntry(entry, act); };
     drawFlight(entry);
+    if (mediaItems.length) rematchMedia();
   } catch (e) {
     status.className = "f-status err";
     status.textContent = "Erro: " + (e?.message || e);
@@ -286,6 +323,7 @@ async function processFile(file) {
 
 function updateAllBar() {
   const ok = entries.filter((e) => e.flight);
+  $("#mediaBox").hidden = !ok.length;
   $("#allBar").hidden = ok.length < 2;
   $("#allInfo").textContent = `${ok.length} voos lidos · ${ok.reduce((a, e) => a + e.flight.photos.length, 0)} fotos`;
 }
@@ -297,7 +335,8 @@ $("#btnAllKml").onclick = async () => {
   if (o.altitudeMode === "absolute" && flights.some((f) => f.groundElevation == null)) o.altitudeMode = "relativeToGround";
   const first = flights[0];
   const name = `${baseName(first, TZ)}_e_mais_${flights.length - 1}`;
-  await share(makeFile(toKML(flights, o), name, "kml"));
+  if (flights.some((f) => f.mediaMatches?.length)) await share(makeFile(kmzBytes(flights, o), name + "_fotos", "kmz"));
+  else await share(makeFile(toKML(flights, o), name, "kml"));
 };
 
 function redrawAll() {
@@ -397,6 +436,77 @@ $("#flRun").onclick = () => {
 };
 $("#flAllNew").onclick = () => $("#flItems").querySelectorAll("input[data-i]").forEach((c) => (c.checked = isNew(folderItems[+c.dataset.i])));
 $("#flClose").onclick = () => ($("#folderList").hidden = true);
+
+// ---------- fotos e vídeos da galeria ----------
+let mediaItems = [];
+let mediaSeq = 0;
+const safe = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_-]+/g, "_").slice(0, 60);
+
+$("#media").addEventListener("change", async (ev) => {
+  const files = [...ev.target.files];
+  ev.target.value = "";
+  const st = $("#mediaStatus");
+  const known = new Set(mediaItems.map((m) => m.name + "|" + m.size));
+  const fresh = files.filter((f) => !known.has(f.name + "|" + f.size));
+  let i = 0;
+  for (const f of fresh) {
+    i++;
+    st.innerHTML = `Lendo ${i} de ${fresh.length}: ${f.name}…`;
+    try {
+      const m = await readMedia(f, ++mediaSeq);
+      if (m.thumb) m.thumbUrl = URL.createObjectURL(new Blob([m.thumb.bytes], { type: "image/jpeg" }));
+      mediaItems.push(m);
+    } catch (e) {
+      console.error(e);
+      mediaItems.push({ id: ++mediaSeq, kind: /^video/.test(f.type) ? "video" : "photo", name: f.name, size: f.size, failed: true, noTime: true });
+    }
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  rematchMedia();
+});
+
+function rematchMedia() {
+  const ok = entries.filter((e) => e.flight);
+  const flights = ok.map((e) => e.flight);
+  const usable = mediaItems.filter((m) => !m.failed);
+  const prefer = tzOffsetMs(TZ, flights[0]?.startT || Date.now());
+  const res = matchMedia(flights, usable, prefer);
+  flights.forEach((f, fi) => {
+    const list = res.byFlight.get(fi) || [];
+    list.forEach((r, k) => {
+      const base = `${String(k + 1).padStart(3, "0")}_${safe(r.media.name)}`;
+      r.href = r.media.photo ? `fotos/${base}.jpg` : null;
+      r.thumbHref = r.media.thumb ? `mini/${base}.jpg` : null;
+      r.w = r.media.photo?.w; r.h = r.media.photo?.h;
+    });
+    f.mediaMatches = list;
+  });
+  const all = [...res.byFlight.values()].flat();
+  const c = (h) => all.filter((r) => r.how === h).length;
+  const nPh = mediaItems.filter((m) => m.kind === "photo").length, nV = mediaItems.length - nPh;
+  const parts = [];
+  if (c("disparo")) parts.push(`${c("disparo")} foto(s) no disparo exato`);
+  if (c("gravação")) parts.push(`${c("gravação")} vídeo(s) na gravação registrada`);
+  if (c("ordem")) parts.push(`${c("ordem")} pela ordem dos arquivos`);
+  if (c("trajetória")) parts.push(`${c("trajetória")} pelo horário na trajetória`);
+  if (c("gps")) parts.push(`${c("gps")} pelo GPS da foto`);
+  const un = [...res.unmatched, ...mediaItems.filter((m) => m.failed)];
+  const offH = res.offset / 3600e3;
+  const fuso = `defasagem usada: ${offH >= 0 ? "+" : ""}${nf(offH, offH % 1 ? 2 : 0)} h`;
+  $("#mediaStatus").innerHTML =
+    `<b>${all.length} de ${mediaItems.length}</b> arquivo(s) colocados no mapa (${nPh} foto(s), ${nV} vídeo(s))` +
+    (parts.length ? `: ${parts.join(", ")}.` : ".") + ` <span>(${fuso})</span>` +
+    (un.length ? `<details><summary>${un.length} não pertencem a estes voos ou ficaram sem horário</summary>${un.map((m) => `${m.name}${m.failed ? " (não consegui ler)" : m.noTime ? " (sem horário e sem GPS)" : ""}`).join("<br>")}</details>` : "") +
+    ` <button id="btnClearMedia" class="secondary small-btn" type="button">Limpar</button>`;
+  $("#btnClearMedia").onclick = () => {
+    mediaItems.forEach((m) => m.thumbUrl && URL.revokeObjectURL(m.thumbUrl));
+    mediaItems = [];
+    flights.forEach((f) => (f.mediaMatches = []));
+    $("#mediaStatus").innerHTML = "";
+    redrawAll();
+  };
+  redrawAll();
+}
 
 // ---------- offline ----------
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

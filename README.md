@@ -50,6 +50,16 @@ A API key fica só na Cloudflare, nunca no app nem no GitHub.
 
 Logs criptografados precisam de internet **só na primeira leitura** de cada voo; a chave fica guardada no aparelho e depois tudo funciona offline. Os mapas de fundo já vistos também ficam guardados.
 
+### Fotos e vídeos no mapa (KMZ)
+Depois de ler os voos, toque em **Adicionar fotos e vídeos da galeria** e escolha as fotos e vídeos do dia (pode ser o álbum inteiro: o que não for desses voos é ignorado). No seletor de Fotos, em **Opções**, deixe a **Localização** ligada e o tamanho **Original/Real**, se aparecer.
+
+O app casa cada arquivo com o disparo ou a gravação registrada no log:
+1. pelo horário gravado no arquivo, descobrindo sozinho a defasagem de fuso (a DJI grava hora local nas fotos e, conforme o modelo, UTC ou hora local nos vídeos);
+2. sem horário no arquivo, pela ordem dos nomes (DJI_0001, DJI_0002…), só quando a quantidade bate com a de disparos;
+3. no que sobrar, pelo ponto da trajetória no mesmo horário ou pelo GPS gravado na própria foto.
+
+**Compartilhar KMZ com fotos** gera um `.kmz` (KML compactado com as imagens): no mapa, cada foto aparece como miniatura no ponto do disparo; ao tocar, abre a foto (reduzida a 1600 px) com altura, velocidade, sentido e inclinação da câmera. Vídeos aparecem com um quadro do vídeo e o nome do arquivo (o vídeo em si não vai dentro do KMZ). Abre no Google Earth e no Guru Maps.
+
 ### Altitude no KML
 - **Absoluta (padrão):** elevação do terreno no ponto de decolagem (Open-Meteo) + altura do drone. Representa corretamente o voo em terreno acidentado.
 - **Relativa ao solo:** altura do drone aplicada sobre o terreno de cada ponto (erra em morros).
