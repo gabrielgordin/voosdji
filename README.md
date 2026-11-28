@@ -60,6 +60,18 @@ O app casa cada arquivo com o disparo ou a gravação registrada no log:
 
 **Compartilhar KMZ com fotos** gera um `.kmz` (KML compactado com as imagens): no mapa, cada foto aparece como miniatura no ponto do disparo; ao tocar, abre a foto (reduzida a 1600 px) com altura, velocidade, sentido e inclinação da câmera. Vídeos aparecem com um quadro do vídeo e o nome do arquivo (o vídeo em si não vai dentro do KMZ). Abre no Google Earth e no Guru Maps.
 
+### Coordenadas UTM (SIRGAS 2000)
+Todos os pontos, fotos e vídeos recebem coordenadas planas E/N em SIRGAS 2000 / UTM, na zona do ponto de decolagem (Uberlândia: 22S, EPSG 31982; Tapira/Araxá: 23S, EPSG 31983). Aparecem nas fichas do mapa e do KML, na planilha CSV, no GeoJSON e no relatório.
+
+### Área fotografada
+Para cada foto, o app projeta no terreno o retângulo que a câmera enxergou (altura, inclinação e direção da câmera, ângulo de visão do modelo ou da focal do EXIF), supondo terreno plano no nível da decolagem. Mostra a área de cada foto, a área total coberta em hectares e a sobreposição. A área total usa as fotos verticais ou quase verticais (câmera a −45° ou mais para baixo); as oblíquas veem até o horizonte, são recortadas a ~8× a altura e só entram no total "incluindo oblíquas".
+
+### Áreas de referência
+Em **Áreas de referência → importar**, carregue o polígono da propriedade, talhão ou área de supressão (KML, KMZ ou GeoJSON). Fica guardado no aparelho e é aplicado a todo voo que passar por ele: área em hectares, quanto foi fotografado (%) e quais fotos caíram dentro ou fora.
+
+### Relatório PDF
+O botão **Relatório PDF** de cada voo gera, no próprio iPhone, um relatório A4 com: mapa sobre imagem de satélite (trajetória, fotos numeradas, área fotografada, áreas de referência, escala e norte), resumo do voo, perfil de altura, tabela de fotos com UTM, vídeos, notas de método, assinatura do responsável técnico (configurável em ⚙︎) e anexo fotográfico com as fotos da galeria (2 por página).
+
 ### Altitude no KML
 - **Absoluta (padrão):** elevação do terreno no ponto de decolagem (Open-Meteo) + altura do drone. Representa corretamente o voo em terreno acidentado.
 - **Relativa ao solo:** altura do drone aplicada sobre o terreno de cada ponto (erra em morros).

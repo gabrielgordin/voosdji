@@ -56,6 +56,10 @@ export async function readPhoto(file, id) {
       const off = offsetMs(x.OffsetTimeOriginal || x.OffsetTime);
       if (item.naiveMs != null && off != null) item.utcMs = item.naiveMs - off;
       item.camera = [x.Make, x.Model].filter(Boolean).join(" ");
+      const f35 = parseFloat(x.FocalLengthIn35mmFormat);
+      if (f35 > 0) item.f35 = f35;
+      const iw = +(x.ExifImageWidth || x.PixelXDimension || x.ImageWidth || 0), ih = +(x.ExifImageHeight || x.PixelYDimension || x.ImageHeight || 0);
+      if (iw && ih) item.aspect = Math.max(iw, ih) / Math.min(iw, ih);
       const dms = (v, ref) => {
         if (typeof v === "number") return v;
         if (Array.isArray(v) && v.length) { const d = v[0] + (v[1] || 0) / 60 + (v[2] || 0) / 3600; return /[SW]/i.test(ref || "") ? -d : d; }
@@ -68,15 +72,19 @@ export async function readPhoto(file, id) {
           lat, lon,
           relAlt: x.RelativeAltitude != null ? parseFloat(x.RelativeAltitude) : null, // XMP DJI
           yaw: x.FlightYawDegree != null ? parseFloat(x.FlightYawDegree) : null,
+          gimbalYaw: x.GimbalYawDegree != null ? parseFloat(x.GimbalYawDegree) : null,
           pitch: x.GimbalPitchDegree != null ? parseFloat(x.GimbalPitchDegree) : null,
         };
       }
     }
+    if (x && !item.gps && (x.GimbalPitchDegree != null || x.GimbalYawDegree != null))
+      item.gps = { pitch: x.GimbalPitchDegree != null ? parseFloat(x.GimbalPitchDegree) : null, gimbalYaw: x.GimbalYawDegree != null ? parseFloat(x.GimbalYawDegree) : null, noPos: true };
   } catch { /* sem EXIF: segue só com a imagem */ }
   if (item.naiveMs == null && item.utcMs == null) item.noTime = true;
   const img = await imageFromBlob(file);
   item.photo = await resizeToJpeg(img, PHOTO_MAX, 0.82);
   item.thumb = await resizeToJpeg(img, THUMB_MAX, 0.75);
+  if (!item.aspect && item.photo) item.aspect = Math.max(item.photo.w, item.photo.h) / Math.min(item.photo.w, item.photo.h);
   if (img.close) img.close();
   return item;
 }

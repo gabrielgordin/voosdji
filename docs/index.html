@@ -51,6 +51,16 @@
     <div id="legend"></div>
   </section>
 
+  <section id="areaBox" class="area-box" hidden>
+    <div class="area-head">
+      <b>Áreas de referência</b>
+      <label class="link-btn inline" for="areaFile">+ importar KML, KMZ ou GeoJSON</label>
+      <input type="file" id="areaFile" accept=".kml,.kmz,.geojson,.json,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz,application/geo+json,application/json" multiple hidden>
+    </div>
+    <ul id="areaList"></ul>
+    <p class="hint" id="areaHint">Polígono da propriedade, talhão ou área de supressão. Fica guardado no aparelho e é aplicado aos voos que passam por ele.</p>
+  </section>
+
   <section id="mediaBox" class="media-box" hidden>
     <label class="big-btn alt" for="media">Adicionar fotos e vídeos da galeria</label>
     <input type="file" id="media" accept="image/*,video/*" multiple hidden>
@@ -104,6 +114,11 @@
     <label class="check"><input type="checkbox" id="cfgAuto"> Ao abrir a pasta, processar os voos novos sozinho</label>
     <label class="check"><input type="checkbox" id="cfgShowPts"> Pontos visíveis ao abrir o KML</label>
     <label class="check"><input type="checkbox" id="cfgExtrude"> "Cortina" até o chão (Google Earth)</label>
+    <label class="check"><input type="checkbox" id="cfgFootprints"> Mostrar a área no solo de cada foto (mapa e KML)</label>
+    <label class="check"><input type="checkbox" id="cfgAnnex"> Relatório com anexo fotográfico (fotos da galeria)</label>
+    <label>Responsável técnico (aparece no relatório)
+      <input id="cfgAuthor" type="text" placeholder="Nome, registro profissional" autocomplete="off">
+    </label>
 
     <div class="row">
       <button value="cancel" class="secondary" id="btnClearCache" type="button">Apagar chaves e histórico</button>
@@ -130,6 +145,7 @@
       <button data-act="dl-kml" class="secondary">Baixar KML</button>
       <button data-act="dl-geojson" class="secondary">GeoJSON</button>
       <button data-act="dl-csv" class="secondary">Planilha CSV</button>
+      <button data-act="report" class="secondary">Relatório PDF</button>
     </div>
     <details class="f-media" hidden>
       <summary></summary>

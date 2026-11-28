@@ -6,8 +6,11 @@ import {
 import { matchMedia, tzOffsetMs } from "./match.js";
 import { readMedia } from "./media.js";
 import { makeZip } from "./zip.js";
+import { applyUTM, analyze } from "./analysis.js";
+import { utmLabel, epsgSirgas, toUTM, utmZoneOf, polyToUTM, polyArea } from "./geo.js";
+import { readAreaFile } from "./areas.js";
 
-const APP_VERSION = "1.2.1";
+const APP_VERSION = "1.3.0";
 const nf = fmt.nf;
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Sao_Paulo";
 const $ = (s, el = document) => el.querySelector(s);
@@ -21,9 +24,9 @@ const store = {
   keys() { try { return Object.keys(localStorage); } catch { return []; } },
 };
 
-const DEFAULTS = { proxy: "", colorBy: "height", altitudeMode: "absolute", sampleStep: 2, showPoints: false, extrude: false, autoNew: true };
+const DEFAULTS = { proxy: "", colorBy: "height", altitudeMode: "absolute", sampleStep: 2, showPoints: false, extrude: false, autoNew: true, footprints: true, annex: true, author: "" };
 let cfg = { ...DEFAULTS, ...store.get("cfg", {}) };
-const opts = () => ({ tz: TZ, colorBy: cfg.colorBy, altitudeMode: cfg.altitudeMode, sampleStep: +cfg.sampleStep, showPoints: cfg.showPoints, extrude: cfg.extrude });
+const opts = () => ({ tz: TZ, colorBy: cfg.colorBy, altitudeMode: cfg.altitudeMode, sampleStep: +cfg.sampleStep, showPoints: cfg.showPoints, extrude: cfg.extrude, footprints: cfg.footprints });
 
 // ---------- configurações ----------
 const dlg = $("#dlgSettings");
@@ -35,6 +38,9 @@ function fillSettings() {
   $("#cfgShowPts").checked = cfg.showPoints;
   $("#cfgAuto").checked = cfg.autoNew;
   $("#cfgExtrude").checked = cfg.extrude;
+  $("#cfgFootprints").checked = cfg.footprints;
+  $("#cfgAnnex").checked = cfg.annex;
+  $("#cfgAuthor").value = cfg.author || "";
   const n = store.keys().filter((k) => k.startsWith("kc:")).length;
   $("#versionInfo").textContent = `Versão ${APP_VERSION} — ${n} voo(s) com chave guardada neste aparelho. Fuso: ${TZ}.`;
 }
@@ -48,6 +54,9 @@ $("#btnSaveSettings").onclick = () => {
     showPoints: $("#cfgShowPts").checked,
     autoNew: $("#cfgAuto").checked,
     extrude: $("#cfgExtrude").checked,
+    footprints: $("#cfgFootprints").checked,
+    annex: $("#cfgAnnex").checked,
+    author: $("#cfgAuthor").value.trim(),
   };
   store.set("cfg", cfg);
   updateSetupWarn();
@@ -85,6 +94,8 @@ function popupHtml(p, extra = []) {
     ["Proa", `${nf(p.heading, 0)}° (${cardinal(p.heading)})`],
     p.gimbalPitch !== null ? ["Câmera", `${nf(p.gimbalPitch, 0)}°`] : null,
     ["Dist. decolagem", `${nf(p.distHome, 0)} m`],
+    p.utmE != null ? ["UTM", `E ${nf(p.utmE, 1)}<br>N ${nf(p.utmN, 1)}`] : null,
+    p.footprint ? ["Área no solo", `${nf(p.footprint.area, 0)} m²${p.footprint.truncated ? " (oblíqua)" : ""}`] : null,
   ].filter(Boolean);
   return `<table>${rows.map(([k, v]) => `<tr><td>${k}</td><td><b>${v}</b></td></tr>`).join("")}</table>`;
 }
@@ -95,6 +106,17 @@ function drawFlight(entry, fit = true) {
   const f = entry.flight;
   const scale = colorScale(f, cfg.colorBy);
   const bounds = [];
+  const an = f.analysis;
+  if (an) {
+    an.areasLL.forEach((a, i) => {
+      const st = an.coverage.areas[i];
+      L.polygon([a.outer.map(([x, y]) => [y, x]), ...(a.holes || []).map((h) => h.map(([x, y]) => [y, x]))], { color: "#fff", weight: 3, fill: false, dashArray: "6 4" })
+        .addTo(layerGroup).bindPopup(`<b>${a.name}</b><br>${nf(st.area / 1e4, 2)} ha · ${nf(st.pct * 100, 1)}% fotografada<br>fotos dentro: ${st.photosIn} · fora: ${st.photosOut}`);
+    });
+    if (cfg.footprints)
+      for (const sh of an.shots) if (sh.footprint)
+        L.polygon(sh.footprint.cornersLL.map((c) => [c.lat, c.lon]), { color: sh.footprint.truncated ? "#ff8000" : "#ffd700", weight: 1, fillOpacity: 0.15, interactive: false }).addTo(layerGroup);
+  }
   for (const sg of colorSegments(f, scale)) {
     const ll = sg.points.map((p) => [p.lat, p.lon]);
     bounds.push(...ll);
@@ -146,7 +168,9 @@ function drawFlight(entry, fit = true) {
   lg.innerHTML = scale
     ? `<span>${scale.by === "speed" ? "Velocidade" : "Altura"}:</span>` + scale.bins.map((b) => `<span><i style="background:${b.color}"></i>${nf(scale.conv(b.from), 0)}–${nf(scale.conv(b.to), 0)} ${scale.unit}</span>`).join("")
     : "";
-  lg.innerHTML += ` <span><i style="background:#ffd700"></i>fotos</span><span><i style="background:#ff00ff"></i>vídeo</span>`;
+  lg.innerHTML += ` <span><i style="background:#ffd700"></i>fotos</span><span><i style="background:#ff00ff"></i>vídeo</span>` +
+    (an?.nPrints && cfg.footprints ? `<span><i style="background:rgba(255,215,0,.35);border:1px solid #ffd700"></i>área no solo das fotos</span>` : "") +
+    (an?.areasLL.length ? `<span><i style="background:transparent;border:2px dashed #fff"></i>área de referência</span>` : "");
   document.querySelectorAll(".flight").forEach((el) => el.classList.toggle("active", el === entry.el));
 }
 
@@ -233,6 +257,7 @@ function exportEntry(entry, act) {
   if (act === "dl-kml") return download(makeFile(toKML(f, o), name, "kml"));
   if (act === "dl-geojson") return download(makeFile(toGeoJSON(f, o), name, "geojson"));
   if (act === "dl-csv") return download(makeFile(toCSV(f, { ...o, csvStep: 1 }), name, "csv"));
+  if (act === "report") return makeReport(entry);
 }
 
 // ---------- fluxo principal ----------
@@ -258,6 +283,14 @@ function renderEntry(entry) {
     stat("Fotos", f.photos.length) +
     stat("Vídeos", f.videos.length ? `${f.videos.length} (${fmtDuration(f.videos.reduce((a, v) => a + v.duration, 0))})` : "0") +
     (s.batteryStart ? stat("Bateria", `${s.batteryStart}% → ${s.batteryEnd}%`) : "");
+  let extra = el.querySelector(".f-extra");
+  if (!extra) { extra = document.createElement("div"); extra.className = "f-extra"; st.after(extra); }
+  const an = f.analysis;
+  extra.innerHTML = [
+    f.utm ? `Decolagem em UTM SIRGAS 2000 ${utmLabel(f.utm.zone, f.utm.south)}${epsgSirgas(f.utm.zone, f.utm.south) ? ` (EPSG ${epsgSirgas(f.utm.zone, f.utm.south)})` : ""}: <b>E ${nf(f.home.utmE, 1)} · N ${nf(f.home.utmN, 1)}</b>` : "",
+    an?.nPrints ? `Área fotografada: <b>${nf(an.coverage.area / 1e4, 2)} ha</b> (${an.basis === "verticais" ? `${an.nVertical} foto(s) verticais` : "fotos oblíquas, valor aproximado"}) · sobreposição ${nf(an.coverage.overlap2 * 100, 0)}%` : "",
+    ...(an?.areasLL || []).map((a, i) => { const c = an.coverage.areas[i]; return `${a.name}: <b>${nf(c.area / 1e4, 2)} ha</b>, <b>${nf(c.pct * 100, 1)}%</b> fotografada · fotos dentro ${c.photosIn}, fora ${c.photosOut}`; }),
+  ].filter(Boolean).join("<br>");
   $(".f-actions", el).hidden = false;
   $(".f-show", el).hidden = false;
   const nMedia = (f.mediaMatches || []).length;
@@ -271,7 +304,7 @@ function renderEntry(entry) {
     media.hidden = false;
     $("summary", media).textContent = `Lista de fotos e vídeos (${f.photos.length + f.videos.length})`;
     const items = [
-      ...f.photos.map((p) => { const r = (f.mediaMatches || []).find((x) => x.photoN === p.n); return { t: p.t ?? 0, html: `<b>Foto ${p.n}</b> — ${fmtTime(p.t, TZ)} · ${nf(p.height, 0)} m · proa ${cardinal(p.heading)} · câmera ${nf(p.gimbalPitch, 0)}°${r ? ` · <b>${r.media.name}</b>` : ""}` }; }),
+      ...f.photos.map((p) => { const r = (f.mediaMatches || []).find((x) => x.photoN === p.n); return { t: p.t ?? 0, html: `<b>Foto ${p.n}</b> — ${fmtTime(p.t, TZ)} · ${nf(p.height, 0)} m · proa ${cardinal(p.heading)} · câmera ${nf(p.gimbalPitch, 0)}°${p.utmE != null ? ` · E ${nf(p.utmE, 0)} N ${nf(p.utmN, 0)}` : ""}${p.footprint ? ` · ${nf(p.footprint.area, 0)} m²` : ""}${r ? ` · <b>${r.media.name}</b>` : ""}` }; }),
       ...f.videos.map((v) => { const r = (f.mediaMatches || []).find((x) => x.videoN === v.n); return { t: v.points[0].t ?? 0, html: `<b>Vídeo ${v.n}</b> — ${fmtTime(v.points[0].t, TZ)} a ${fmtTime(v.points.at(-1).t, TZ)} (${fmtDuration(v.duration)})${r ? ` · <b>${r.media.name}</b>` : ""}` }; }),
       ...(f.mediaMatches || []).filter((r) => !r.photoN && !r.videoN).map((r) => ({ t: r.point.t ?? 0, html: `<b>${r.media.name}</b> — ${fmtTime(r.point.t, TZ)} (${r.how === "gps" ? "pelo GPS da foto" : "pelo horário"})` })),
     ].sort((a, b) => a.t - b.t);
@@ -302,6 +335,8 @@ async function processFile(file) {
     } else frames = log.frames();
     status.textContent = "Montando trajetória…";
     entry.flight = buildFlight(log.details, frames, file.name);
+    applyUTM(entry.flight);
+    analyze(entry.flight, areas);
     const hk = histKey(log.details);
     if (log.free) log.free();
     if (cfg.altitudeMode === "absolute") entry.flight.groundElevation = await groundElevation(entry.flight);
@@ -324,6 +359,7 @@ async function processFile(file) {
 function updateAllBar() {
   const ok = entries.filter((e) => e.flight);
   $("#mediaBox").hidden = !ok.length;
+  $("#areaBox").hidden = !ok.length && !areas.length;
   $("#allBar").hidden = ok.length < 2;
   $("#allInfo").textContent = `${ok.length} voos lidos · ${ok.reduce((a, e) => a + e.flight.photos.length, 0)} fotos`;
 }
@@ -437,6 +473,60 @@ $("#flRun").onclick = () => {
 $("#flAllNew").onclick = () => $("#flItems").querySelectorAll("input[data-i]").forEach((c) => (c.checked = isNew(folderItems[+c.dataset.i])));
 $("#flClose").onclick = () => ($("#folderList").hidden = true);
 
+// ---------- áreas de referência ----------
+let areas = store.get("areas", []);
+function renderAreas() {
+  $("#areaBox").hidden = !areas.length && !entries.some((e) => e.flight);
+  $("#areaList").innerHTML = areas.map((a, i) => {
+    const z = utmZoneOf(a.outer[0][0]), south = a.outer[0][1] < 0;
+    const ha = polyArea(polyToUTM(a, z, south)) / 1e4;
+    return `<li><div>${a.name} <span class="muted">· ${nf(ha, 2)} ha</span></div><button class="secondary" data-del="${i}" type="button">Remover</button></li>`;
+  }).join("");
+  $("#areaHint").hidden = !!areas.length;
+}
+function reanalyzeAll() {
+  for (const e of entries) if (e.flight) analyze(e.flight, areas);
+  redrawAll();
+}
+$("#areaFile").addEventListener("change", async (ev) => {
+  const files = [...ev.target.files];
+  ev.target.value = "";
+  let added = 0;
+  for (const f of files) {
+    try {
+      const polys = await readAreaFile(f);
+      if (!polys.length) { alert(`Nenhum polígono encontrado em ${f.name}.`); continue; }
+      areas.push(...polys); added += polys.length;
+    } catch (e) { alert(`Não consegui ler ${f.name}: ${e.message}`); }
+  }
+  if (added) { if (!store.set("areas", areas)) alert("Área carregada, mas grande demais para ficar guardada no aparelho."); renderAreas(); reanalyzeAll(); }
+});
+$("#areaList").addEventListener("click", (ev) => {
+  const i = ev.target?.dataset?.del;
+  if (i == null) return;
+  areas.splice(+i, 1);
+  store.set("areas", areas);
+  renderAreas(); reanalyzeAll();
+});
+renderAreas();
+
+// ---------- relatório PDF (carregado só quando usado) ----------
+async function makeReport(entry) {
+  const btn = $("[data-act=report]", entry.el);
+  const old = btn.textContent;
+  btn.disabled = true; btn.textContent = "Gerando relatório…";
+  try {
+    const { buildReport } = await import("./report.js");
+    const bytes = await buildReport(entry.flight, { tz: TZ, author: cfg.author, annex: cfg.annex, colorBy: cfg.colorBy, footprints: cfg.footprints, appVersion: APP_VERSION, logVersion: entry.version });
+    await share(new File([bytes], `Relatorio_${baseName(entry.flight, TZ)}.pdf`, { type: "application/pdf" }));
+  } catch (e) {
+    console.error(e);
+    alert("Não consegui gerar o relatório: " + (e?.message || e));
+  } finally {
+    btn.disabled = false; btn.textContent = old;
+  }
+}
+
 // ---------- fotos e vídeos da galeria ----------
 let mediaItems = [];
 let mediaSeq = 0;
@@ -480,6 +570,7 @@ function rematchMedia() {
       r.w = r.media.photo?.w; r.h = r.media.photo?.h;
     });
     f.mediaMatches = list;
+    analyze(f, areas);
   });
   const all = [...res.byFlight.values()].flat();
   const c = (h) => all.filter((r) => r.how === h).length;
@@ -501,7 +592,7 @@ function rematchMedia() {
   $("#btnClearMedia").onclick = () => {
     mediaItems.forEach((m) => m.thumbUrl && URL.revokeObjectURL(m.thumbUrl));
     mediaItems = [];
-    flights.forEach((f) => (f.mediaMatches = []));
+    flights.forEach((f) => { f.mediaMatches = []; analyze(f, areas); });
     $("#mediaStatus").innerHTML = "";
     redrawAll();
   };

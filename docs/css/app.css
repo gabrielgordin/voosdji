@@ -75,3 +75,13 @@ dialog .row { display: flex; justify-content: space-between; gap: 8px; margin-to
 .photo-thumb { border: 2px solid #ffd700; border-radius: 4px; background-size: cover; background-position: center; width: 34px !important; height: 26px !important; box-shadow: 0 1px 3px rgba(0,0,0,.6); }
 .photo-thumb.video { border-color: #dc143c; }
 .leaflet-popup-content img { display: block; max-width: 240px; border-radius: 6px; margin-bottom: 6px; }
+
+.area-box { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 12px 0; }
+.area-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.link-btn.inline { display: inline; margin: 0; padding: 4px 0; }
+#areaList { list-style: none; padding: 0; margin: 6px 0 0; }
+#areaList li { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; }
+#areaList li span.muted { font-size: 12px; }
+#areaList button { padding: 4px 10px; font-size: 13px; }
+.f-extra { font-size: 13px; color: var(--muted); margin: 6px 0 10px; }
+.f-extra b { color: var(--text); }

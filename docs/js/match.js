@@ -162,7 +162,7 @@ export function matchMedia(flights, media, preferOffsetMs = 0) {
     const t = timeOf(m);
     const tp = t != null ? trackPointAt(flights, t) : null;
     if (tp) { done.add(m); results.push({ media: m, fi: tp.fi, point: tp.point, how: "trajetória", dt: tp.d }); continue; }
-    if (m.gps) {
+    if (m.gps && !m.gps.noPos && Number.isFinite(m.gps.lat)) {
       // voo mais próximo da posição
       let best = null;
       flights.forEach((f, fi) => {

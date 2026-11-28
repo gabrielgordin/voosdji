@@ -1,5 +1,6 @@
 // Núcleo: converte os frames do dji-log-parser em um modelo de voo e exporta KML, GeoJSON e CSV.
 // Sem dependência de DOM — roda no navegador e no Node (testes).
+import { utmLabel, epsgSirgas } from "./geo.js";
 
 const R_EARTH = 6371008.8;
 const toRad = (d) => (d * Math.PI) / 180;
@@ -252,6 +253,8 @@ function pointTable(p, flight, opts, extra = []) {
     p.battery ? ["Bateria", `${p.battery}%`] : null,
     ["Satélites GPS", p.gps],
     ["Coordenadas", `${p.lat.toFixed(7)}, ${p.lon.toFixed(7)}`],
+    p.utmE != null && flight.utm ? [`UTM SIRGAS 2000 ${utmLabel(flight.utm.zone, flight.utm.south)}`, `E ${nf(p.utmE, 1)} · N ${nf(p.utmN, 1)}`] : null,
+    p.footprint ? ["Área no solo da foto", `${nf(p.footprint.area, 0)} m²${p.footprint.truncated ? " (foto oblíqua, recortada)" : ""}`] : null,
   ].filter(Boolean);
   return `<![CDATA[<table style="font-family:sans-serif;font-size:12px">${rows
     .map(([k, v]) => `<tr><td style="color:#666;padding-right:8px">${esc(k)}</td><td><b>${esc(v)}</b></td></tr>`)
@@ -296,6 +299,8 @@ Velocidade máxima: ${nf(s.maxHSpeed * 3.6)} km/h<br>
 Subida máx.: ${nf(s.maxClimb)} m/s — Descida máx.: ${nf(s.maxDescent)} m/s<br>
 Afastamento máx. da decolagem: ${nf(s.maxDistHome, 0)} m<br>
 Fotos: ${flight.photos.length} — Vídeos: ${flight.videos.length}<br>
+${flight.analysis?.nPrints ? `Área fotografada: ${nf(flight.analysis.coverage.area / 1e4, 2)} ha<br>` : ""}
+${flight.utm ? `Decolagem UTM SIRGAS 2000 ${utmLabel(flight.utm.zone, flight.utm.south)}${epsgSirgas(flight.utm.zone, flight.utm.south) ? " (EPSG " + epsgSirgas(flight.utm.zone, flight.utm.south) + ")" : ""}: E ${nf(flight.home.utmE, 1)} · N ${nf(flight.home.utmN, 1)}<br>` : ""}
 ${s.batteryStart ? `Bateria: ${s.batteryStart}% → ${s.batteryEnd}%<br>` : ""}
 ${flight.aircraftSn ? `S/N aeronave: ${esc(flight.aircraftSn)}<br>` : ""}
 Arquivo: ${esc(flight.fileName)}
@@ -364,6 +369,29 @@ ${scale ? `<br><br>Cores por ${scale.by === "speed" ? "velocidade" : "altura"}:<
     k += `</Folder>\n`;
   }
 
+  // Área fotografada e áreas de referência
+  const an = flight.analysis;
+  if (an && opts.footprints !== false && an.nPrints) {
+    k += `<Folder><name>Área fotografada (${an.nPrints} fotos · ${nf(an.coverage.area / 1e4, 2)} ha)</name><description><![CDATA[<div style="font-family:sans-serif;font-size:12px">Área no solo de cada foto, calculada pela altura, inclinação e direção da câmera e pelo ângulo de visão (${esc(an.shots.find((x) => x.fov)?.fov.src || "")}). Supõe terreno plano no nível da decolagem.<br>${an.basis === "verticais" ? `Área coberta pelas ${an.nVertical} foto(s) verticais/quase verticais (câmera a −45° ou mais): <b>${nf(an.coverage.area / 1e4, 2)} ha</b>` : `Nenhuma foto vertical; área coberta pelas fotos oblíquas (recortadas a ~8× a altura): <b>${nf(an.coverage.area / 1e4, 2)} ha</b>`} · sobreposição: ${nf(an.coverage.overlap2 * 100, 0)}% da área coberta aparece em 2 ou mais fotos.${an.coverageAll > an.coverage.area ? `<br>Incluindo as fotos oblíquas: ${nf(an.coverageAll / 1e4, 2)} ha.` : ""}</div>]]></description><visibility>${opts.showFootprints === false ? 0 : 1}</visibility>\n`;
+    for (const sh of an.shots) {
+      const fp = sh.footprint;
+      if (!fp) continue;
+      const ring = [...fp.cornersLL, fp.cornersLL[0]].map((c) => `${c.lon.toFixed(7)},${c.lat.toFixed(7)},0`).join(" ");
+      k += `<Placemark><name>${esc(sh.label)} — ${nf(fp.area, 0)} m²</name><visibility>${opts.showFootprints === false ? 0 : 1}</visibility><styleUrl>#${pre}fp${fp.truncated ? "t" : ""}</styleUrl><Polygon><tessellate>1</tessellate><altitudeMode>clampToGround</altitudeMode><outerBoundaryIs><LinearRing><coordinates>${ring}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>\n`;
+    }
+    k += `</Folder>\n`;
+  }
+  if (an && an.areasLL.length) {
+    k += `<Folder><name>Áreas de referência</name>\n`;
+    an.areasLL.forEach((a, i) => {
+      const st = an.coverage.areas[i];
+      const ringTxt = (r) => [...r, r[0]].map(([x, y]) => `${x.toFixed(7)},${y.toFixed(7)},0`).join(" ");
+      const desc = `<![CDATA[<div style="font-family:sans-serif;font-size:12px"><b>${esc(a.name)}</b><br>Área: ${nf(st.area / 1e4, 2)} ha<br>Coberta pelas fotos: ${nf(st.covered / 1e4, 2)} ha (${nf(st.pct * 100, 1)}%)<br>Fotos dentro: ${st.photosIn} · fora: ${st.photosOut}</div>]]>`;
+      k += `<Placemark><name>${esc(a.name)} — ${nf(st.area / 1e4, 2)} ha · ${nf(st.pct * 100, 0)}% fotografada</name><description>${desc}</description><styleUrl>#${pre}area</styleUrl><Polygon><tessellate>1</tessellate><altitudeMode>clampToGround</altitudeMode><outerBoundaryIs><LinearRing><coordinates>${ringTxt(a.outer)}</coordinates></LinearRing></outerBoundaryIs>${(a.holes || []).map((h) => `<innerBoundaryIs><LinearRing><coordinates>${ringTxt(h)}</coordinates></LinearRing></innerBoundaryIs>`).join("")}</Polygon></Placemark>\n`;
+    });
+    k += `</Folder>\n`;
+  }
+
   // Decolagem e pouso
   const first = flight.points[0], last = flight.points[flight.points.length - 1];
   k += `<Placemark><name>Decolagem ${fmtTime(first.t, tz)}</name><description>${pointTable(first, flight, opts)}</description><styleUrl>#${pre}home</styleUrl><Point><coordinates>${flight.home.lon.toFixed(7)},${flight.home.lat.toFixed(7)},0</coordinates></Point></Placemark>\n`;
@@ -377,6 +405,9 @@ ${scale ? `<br><br>Cores por ${scale.by === "speed" ? "velocidade" : "altura"}:<
   st += `\n<Style id="${pre}video"><IconStyle><scale>1.0</scale><color>ff3c14dc</color><Icon><href>${ICON_VIDEO}</href></Icon></IconStyle><LabelStyle><scale>0.7</scale></LabelStyle></Style>`;
   st += `\n<Style id="${pre}videoEnd"><IconStyle><scale>0.7</scale><color>ff3c14dc</color><Icon><href>${ICON_VIDEO}</href></Icon></IconStyle><LabelStyle><scale>0.6</scale></LabelStyle></Style>`;
   st += `\n<Style id="${pre}videoLine"><LineStyle><color>c0ff00ff</color><width>9</width></LineStyle></Style>`;
+  st += `\n<Style id="${pre}fp"><LineStyle><color>ff00d7ff</color><width>1.5</width></LineStyle><PolyStyle><color>3300d7ff</color></PolyStyle></Style>`;
+  st += `\n<Style id="${pre}fpt"><LineStyle><color>ff0080ff</color><width>1.5</width></LineStyle><PolyStyle><color>220080ff</color></PolyStyle></Style>`;
+  st += `\n<Style id="${pre}area"><LineStyle><color>ffffffff</color><width>3</width></LineStyle><PolyStyle><fill>0</fill></PolyStyle></Style>`;
   st += `\n<Style id="${pre}home"><IconStyle><Icon><href>${ICON_HOME}</href></Icon><hotSpot x="0.5" y="0" xunits="fraction" yunits="fraction"/></IconStyle></Style>`;
   st += `\n<Style id="${pre}land"><IconStyle><Icon><href>${ICON_LAND}</href></Icon><hotSpot x="0.5" y="0" xunits="fraction" yunits="fraction"/></IconStyle></Style>`;
   return { folder: k, styles: st };
@@ -412,6 +443,8 @@ export function toGeoJSON(flights, opts) {
     proa_graus: Math.round(p.heading),
     camera_inclinacao: p.gimbalPitch === null ? null : Math.round(p.gimbalPitch),
     dist_decolagem_m: Math.round(p.distHome),
+    ...(p.utmE != null ? { utm_e: +p.utmE.toFixed(2), utm_n: +p.utmN.toFixed(2) } : {}),
+    ...(p.footprint ? { area_foto_m2: Math.round(p.footprint.area) } : {}),
   });
   const c3 = (p, f) => [+p.lon.toFixed(7), +p.lat.toFixed(7), +altOf(p, { ...opts, groundElevation: f.groundElevation }).toFixed(1)];
   for (const f of list) {
@@ -436,6 +469,11 @@ export function toGeoJSON(flights, opts) {
     if (opts.sampleStep > 0 && opts.showPoints)
       for (const p of samplePoints(f, opts.sampleStep))
         features.push({ type: "Feature", properties: { name: `${fmtTime(p.t, opts.tz)} — ${nf(p.height, 0)} m — ${nf(p.hSpeed * 3.6, 0)} km/h`, tipo: "ponto", "marker-color": "#888888", "marker-size": "small", ...ptProps(p) }, geometry: { type: "Point", coordinates: c3(p, f) } });
+    const an = f.analysis;
+    if (an && opts.footprints !== false)
+      for (const sh of an.shots) if (sh.footprint)
+        features.push({ type: "Feature", properties: { name: `${sh.label} — área no solo ${Math.round(sh.footprint.area)} m²`, tipo: "area_foto", stroke: "#ffd700", "stroke-width": 1, fill: "#ffd700", "fill-opacity": 0.2 }, geometry: { type: "Polygon", coordinates: [[...sh.footprint.cornersLL, sh.footprint.cornersLL[0]].map((c) => [+c.lon.toFixed(7), +c.lat.toFixed(7)])] } });
+    if (an) an.areasLL.forEach((a, i) => features.push({ type: "Feature", properties: { name: a.name, tipo: "area_referencia", area_ha: +(an.coverage.areas[i].area / 1e4).toFixed(4), fotografada_pct: +(an.coverage.areas[i].pct * 100).toFixed(1), stroke: "#ffffff", "stroke-width": 3, "fill-opacity": 0 }, geometry: { type: "Polygon", coordinates: [[...a.outer, a.outer[0]], ...(a.holes || []).map((h) => [...h, h[0]])] } }));
     features.push({ type: "Feature", properties: { name: `Decolagem ${fmtTime(f.points[0].t, opts.tz)}`, tipo: "decolagem", "marker-color": "#1e90ff", "marker-symbol": "heliport" }, geometry: { type: "Point", coordinates: [f.home.lon, f.home.lat] } });
   }
   return JSON.stringify({ type: "FeatureCollection", features }, null, 1);
@@ -443,7 +481,8 @@ export function toGeoJSON(flights, opts) {
 
 // ---------- CSV (Excel pt-BR: separador ;) ----------
 export function toCSV(flight, opts) {
-  const head = ["hora", "tempo_voo_s", "latitude", "longitude", "altura_m", "vel_horizontal_kmh", "vel_vertical_ms", "sentido_graus", "sentido", "proa_graus", "camera_inclinacao", "dist_decolagem_m", "dist_percorrida_m", "bateria", "satelites", "foto", "gravando_video"];
+  const zl = flight.utm ? utmLabel(flight.utm.zone, flight.utm.south) : "";
+  const head = ["hora", "tempo_voo_s", "latitude", "longitude", `utm_e_${zl}`, `utm_n_${zl}`, "altura_m", "vel_horizontal_kmh", "vel_vertical_ms", "sentido_graus", "sentido", "proa_graus", "camera_inclinacao", "dist_decolagem_m", "dist_percorrida_m", "bateria", "satelites", "foto", "area_foto_m2", "gravando_video"];
   const n = (v, d) => (v === null || v === undefined || !Number.isFinite(v) ? "" : v.toFixed(d).replace(".", ","));
   const step = opts.csvStep ?? 1;
   const rows = (step > 0 ? samplePoints(flight, step) : flight.points);
@@ -453,6 +492,6 @@ export function toCSV(flight, opts) {
   const all = [...set].sort((a, b) => a.flyTime - b.flyTime || (a.t ?? 0) - (b.t ?? 0));
   const lines = [head.join(";")];
   for (const p of all)
-    lines.push([fmtTime(p.t, opts.tz), n(p.flyTime, 1), p.lat.toFixed(7).replace(".", ","), p.lon.toFixed(7).replace(".", ","), n(p.height, 1), n(p.hSpeed * 3.6, 1), n(p.vSpeed, 1), p.course === null ? "" : Math.round(p.course), p.course === null ? semDesloc(p) : cardinal(p.course), Math.round(p.heading), n(p.gimbalPitch, 0), Math.round(p.distHome), Math.round(p.dist), p.battery ?? "", p.gps ?? "", p.photo ? "sim" : "", p.video ? "sim" : ""].join(";"));
+    lines.push([fmtTime(p.t, opts.tz), n(p.flyTime, 1), p.lat.toFixed(7).replace(".", ","), p.lon.toFixed(7).replace(".", ","), n(p.utmE, 2), n(p.utmN, 2), n(p.height, 1), n(p.hSpeed * 3.6, 1), n(p.vSpeed, 1), p.course === null ? "" : Math.round(p.course), p.course === null ? semDesloc(p) : cardinal(p.course), Math.round(p.heading), n(p.gimbalPitch, 0), Math.round(p.distHome), Math.round(p.dist), p.battery ?? "", p.gps ?? "", p.photo ? "sim" : "", p.footprint ? Math.round(p.footprint.area) : "", p.video ? "sim" : ""].join(";"));
   return "﻿" + lines.join("\r\n");
 }
