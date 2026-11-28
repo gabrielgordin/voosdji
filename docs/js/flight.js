@@ -90,7 +90,7 @@ export function buildFlight(details, frames, fileName = "") {
   }
 
   // Fotos
-  const photos = pts.filter((p) => p.photo).map((p, i) => ({ ...p, n: i + 1 }));
+  const photos = pts.filter((p) => p.photo).map((p, i) => ({ ...p, n: i + 1, src: p }));
 
   // Vídeos: trechos contínuos com gravação ligada
   const videos = [];

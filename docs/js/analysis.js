@@ -53,6 +53,7 @@ export function analyze(flight, areasLL = []) {
       fp.cornersLL = fp.corners.map((c) => llOf(flight, c));
       fp.pitch = pitch; fp.yaw = yaw; fp.h = h; fp.fov = fov;
       s.p.footprint = fp;
+      if (s.p.src) s.p.src.footprint = fp; // ponto original da trajetória (CSV)
       s.footprint = fp;
       prints.push(fp);
     }
