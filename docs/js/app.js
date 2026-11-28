@@ -7,7 +7,7 @@ import { matchMedia, tzOffsetMs } from "./match.js";
 import { readMedia } from "./media.js";
 import { makeZip } from "./zip.js";
 
-const APP_VERSION = "1.2.0";
+const APP_VERSION = "1.2.1";
 const nf = fmt.nf;
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Sao_Paulo";
 const $ = (s, el = document) => el.querySelector(s);
@@ -509,4 +509,18 @@ function rematchMedia() {
 }
 
 // ---------- offline ----------
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator) {
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  // Quando uma versão nova assume, recarrega uma vez para mostrar o app atualizado
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController || reloading || entries.length) return; // não recarrega no meio de um trabalho
+    reloading = true;
+    location.reload();
+  });
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
+    const check = () => reg.update().catch(() => {});
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") check(); });
+    check();
+  }).catch(() => {});
+}

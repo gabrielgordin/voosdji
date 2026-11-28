@@ -1,5 +1,5 @@
 // Cache do app para uso offline. Ao publicar mudanças, aumente VERSION.
-const VERSION = "voos-dji-1.2.0";
+const VERSION = "voos-dji-1.2.1";
 const SHELL = [
   "./", "index.html", "manifest.webmanifest", "css/app.css", "js/app.js", "js/flight.js", "js/match.js", "js/media.js", "js/zip.js", "vendor/exifr.mjs",
   "vendor/dji_log_parser_js.mjs", "vendor/leaflet/leaflet.js", "vendor/leaflet/leaflet.css",
@@ -16,9 +16,16 @@ self.addEventListener("fetch", (e) => {
   const req = e.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
-  // Arquivos do app: cache primeiro
+  // Arquivos do app: rede primeiro (pega atualizações na hora); sem sinal, usa o cache
   if (url.origin === location.origin) {
-    e.respondWith(caches.match(req, { ignoreSearch: true }).then((r) => r || fetch(req)));
+    e.respondWith(
+      fetch(req, { cache: "no-cache" })
+        .then((r) => {
+          if (r.ok) { const copy = r.clone(); caches.open(VERSION).then((c) => c.put(req, copy)); }
+          return r;
+        })
+        .catch(() => caches.match(req, { ignoreSearch: true }).then((r) => r || Response.error()))
+    );
     return;
   }
   // Mapas (satélite/OSM): rede primeiro, guarda o que já foi visto para usar sem sinal
