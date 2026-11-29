@@ -32,7 +32,7 @@ async function fetchTile(z, x, y) {
   } catch { return null; } finally { clearTimeout(tm); }
 }
 
-async function renderMap(flight, opt, wPx, hPx) {
+export async function renderMap(flight, opt, wPx, hPx) {
   const an = flight.analysis;
   // limites: trajetória, áreas de referência e áreas de fotos não recortadas
   const ll = flight.points.map((p) => [p.lat, p.lon]);
@@ -228,53 +228,28 @@ function profileChart(R, flight) {
 }
 
 // ---------- relatório ----------
-export async function buildReport(flight, opt) {
-  const jsPDF = await loadJsPDF();
-  const R = makeDoc(jsPDF);
-  R.tz = opt.tz;
-  const doc = R.doc;
+/** Conteúdo do relatório, comum ao PDF e ao Word. */
+export function reportContent(flight, opt, mapScale) {
   const an = flight.analysis;
   const s = flight.stats;
+  const tz = opt.tz;
   const zl = flight.utm ? utmLabel(flight.utm.zone, flight.utm.south) : "";
   const epsg = flight.utm ? epsgSirgas(flight.utm.zone, flight.utm.south) : null;
-  const tz = opt.tz;
+  const C = { zl, epsg };
 
-  // cabeçalho
-  doc.setFillColor(15, 23, 32); doc.rect(0, 0, MM.W, 24, "F");
-  doc.setTextColor(150, 190, 230); doc.setFont("helvetica", "normal"); doc.setFontSize(8);
-  doc.text("RELATÓRIO DE VOO — AERONAVE REMOTAMENTE PILOTADA", MM.M, 8);
-  doc.setTextColor(255); doc.setFont("helvetica", "bold"); doc.setFontSize(15);
-  doc.text(`${flight.product || "Drone DJI"} — ${fmtDateTime(flight.startT, tz)}`, MM.M, 16);
-  doc.setFont("helvetica", "normal"); doc.setFontSize(8); doc.setTextColor(190);
-  doc.text(`Registro de voo: ${flight.fileName}`, MM.M, 21);
-  R.y = 28;
+  C.kicker = "RELATÓRIO DE VOO — AERONAVE REMOTAMENTE PILOTADA";
+  C.title = `${flight.product || "Drone DJI"} — ${fmtDateTime(flight.startT, tz)}`;
+  C.subtitle = `Registro de voo: ${flight.fileName}`;
 
-  // mapa
-  const mapW = MM.W - 2 * MM.M, mapH = 118;
-  const m = await renderMap(flight, opt, 1500, Math.round(1500 * (mapH / mapW)));
-  doc.addImage(m.jpg, "JPEG", MM.M, R.y, mapW, mapH);
-  doc.setDrawColor(150); doc.setLineWidth(0.2); doc.rect(MM.M, R.y, mapW, mapH);
-  R.y += mapH + 2;
-  // legenda
-  doc.setFontSize(7); doc.setFont("helvetica", "normal"); doc.setTextColor(80);
-  let lx = MM.M;
-  const leg = (color, label, kind = "box") => {
-    if (kind === "box") { doc.setFillColor(...color); doc.rect(lx, R.y, 3.2, 2.2, "F"); }
-    else if (kind === "circle") { doc.setFillColor(...color); doc.setDrawColor(0); doc.circle(lx + 1.5, R.y + 1.1, 1.2, "FD"); }
-    else { doc.setDrawColor(...color); doc.setLineWidth(0.6); doc.setLineDashPattern([1, 0.6], 0); doc.line(lx, R.y + 1.1, lx + 3.2, R.y + 1.1); doc.setLineDashPattern([], 0); }
-    doc.text(label, lx + 4.2, R.y + 2); lx += doc.getTextWidth(label) + 8;
-  };
-  if (m.scale) { leg([44, 123, 182], `trajetória (cor = ${m.scale.by === "speed" ? "velocidade" : "altura"}: azul ${nf(m.scale.conv(m.scale.min), 0)} a vermelho ${nf(m.scale.conv(m.scale.max), 0)} ${m.scale.unit})`); }
-  leg([255, 215, 0], "fotos (nº)", "circle");
-  if (opt.footprints && an?.nPrints) leg([255, 225, 120], "área no solo das fotos");
-  if (flight.videos.length) leg([255, 130, 255], "vídeo");
-  if (an?.areasLL.length) leg([90, 90, 90], "área de referência", "dash");
-  leg([47, 155, 255], "H decolagem", "circle");
-  R.y += 6;
+  C.legend = [];
+  if (mapScale) C.legend.push({ rgb: [44, 123, 182], kind: "box", label: `trajetória (cor = ${mapScale.by === "speed" ? "velocidade" : "altura"}: azul ${nf(mapScale.conv(mapScale.min), 0)} a vermelho ${nf(mapScale.conv(mapScale.max), 0)} ${mapScale.unit})` });
+  C.legend.push({ rgb: [255, 215, 0], kind: "circle", label: "fotos (nº)" });
+  if (opt.footprints && an?.nPrints) C.legend.push({ rgb: [255, 225, 120], kind: "box", label: "área no solo das fotos" });
+  if (flight.videos.length) C.legend.push({ rgb: [255, 130, 255], kind: "box", label: "vídeo" });
+  if (an?.areasLL.length) C.legend.push({ rgb: [90, 90, 90], kind: "dash", label: "área de referência" });
+  C.legend.push({ rgb: [47, 155, 255], kind: "circle", label: "H decolagem" });
 
-  // resumo
-  R.h1("Resumo do voo");
-  const rows = [
+  C.summary = [
     ["Data e horário", `${fmtDateTime(flight.startT, tz)} a ${fmtTime(flight.endT, tz)} (fuso ${tz})`],
     ["Aeronave", [flight.product, flight.aircraftSn ? `nº de série ${flight.aircraftSn}` : ""].filter(Boolean).join(" · ") || "—"],
     ["Duração", fmtDuration(flight.duration)],
@@ -289,108 +264,162 @@ export async function buildReport(flight, opt) {
     an?.nPrints ? ["Área fotografada", `${nf(an.coverage.area / 1e4, 2)} ha${an.basis === "verticais" ? ` (${an.nVertical} foto(s) verticais/quase verticais)` : " (só fotos oblíquas: valor aproximado)"} · sobreposição ${nf(an.coverage.overlap2 * 100, 0)}%${an.coverageAll > an.coverage.area ? ` · incluindo oblíquas: ${nf(an.coverageAll / 1e4, 2)} ha` : ""}`] : null,
     ...(an?.areasLL || []).map((a, i) => { const c = an.coverage.areas[i]; return [`Área de referência: ${a.name}`, `${nf(c.area / 1e4, 4)} ha · fotografada ${nf(c.covered / 1e4, 4)} ha (${nf(c.pct * 100, 1)}%) · fotos dentro ${c.photosIn}, fora ${c.photosOut}`]; }),
   ].filter(Boolean);
-  R.kv(rows);
 
-  // perfil de altura
-  R.h1("Perfil de altura", 52);
-  profileChart(R, flight);
+  C.profileCaption = "Altura acima da decolagem ao longo do voo · pontos amarelos: fotos · faixas rosadas: gravação de vídeo";
 
-  // fotos
+  C.photos = null;
   if (an?.shots.length) {
-    R.h1(`Fotos (${an.shots.length})`, 20);
-    const cols = [
-      { t: "Nº", w: 7 }, { t: "Hora", w: 13 }, { t: "Arquivo", w: 24 },
-      { t: `E (m) ${zl}`, w: 19, right: true }, { t: `N (m) ${zl}`, w: 21, right: true },
-      { t: "Altura", w: 11, right: true }, { t: "Câmera", w: 11, right: true }, { t: "Direção", w: 13, right: true },
-      { t: "Área solo", w: 15, right: true },
-      ...(an.areasLL.length ? [{ t: "Na área", w: 11 }] : []),
-    ];
-    const rowsF = an.shots.map((sh) => {
-      const p = sh.p, fp = sh.footprint;
-      return [
-        sh.n ?? "—", fmtTime(p.t, tz), sh.r?.media.name || (sh.extra ? sh.label : "—"),
-        p.utmE != null ? nf(p.utmE, 1) : "—", p.utmN != null ? nf(p.utmN, 1) : "—",
-        `${nf(p.height, 1)} m`, fp ? `${nf(fp.pitch, 0)}°` : p.gimbalPitch != null ? `${nf(p.gimbalPitch, 0)}°` : "—",
-        fp ? `${nf(fp.yaw, 0)}° ${cardinal(fp.yaw)}` : `${nf(p.heading, 0)}°`,
-        fp ? `${nf(fp.area, 0)} m²${fp.truncated ? "*" : ""}` : "—",
-        ...(an.areasLL.length ? [sh.inAreas?.length ? "sim" : "não"] : []),
-      ];
-    });
-    R.table(cols, rowsF);
-    if (an.truncated) R.p("* Foto oblíqua: a área vista vai até perto do horizonte e foi recortada a cerca de 8 vezes a altura do voo.", 7.5, 110);
+    C.photos = {
+      title: `Fotos (${an.shots.length})`,
+      cols: [
+        { t: "Nº", w: 7 }, { t: "Hora", w: 13 }, { t: "Arquivo", w: 24 },
+        { t: `E (m) ${zl}`, w: 19, right: true }, { t: `N (m) ${zl}`, w: 21, right: true },
+        { t: "Altura", w: 11, right: true }, { t: "Câmera", w: 11, right: true }, { t: "Direção", w: 13, right: true },
+        { t: "Área solo", w: 15, right: true },
+        ...(an.areasLL.length ? [{ t: "Na área", w: 11 }] : []),
+      ],
+      rows: an.shots.map((sh) => {
+        const p = sh.p, fp = sh.footprint;
+        return [
+          sh.n ?? "—", fmtTime(p.t, tz), sh.r?.media.name || (sh.extra ? sh.label : "—"),
+          p.utmE != null ? nf(p.utmE, 1) : "—", p.utmN != null ? nf(p.utmN, 1) : "—",
+          `${nf(p.height, 1)} m`, fp ? `${nf(fp.pitch, 0)}°` : p.gimbalPitch != null ? `${nf(p.gimbalPitch, 0)}°` : "—",
+          fp ? `${nf(fp.yaw, 0)}° ${cardinal(fp.yaw)}` : `${nf(p.heading, 0)}°`,
+          fp ? `${nf(fp.area, 0)} m²${fp.truncated ? "*" : ""}` : "—",
+          ...(an.areasLL.length ? [sh.inAreas?.length ? "sim" : "não"] : []),
+        ].map(String);
+      }),
+      footnote: an.truncated ? "* Foto oblíqua: a área vista vai até perto do horizonte e foi recortada a cerca de 8 vezes a altura do voo." : "",
+    };
   }
 
-  // vídeos
+  C.videos = null;
   if (flight.videos.length) {
-    R.h1(`Vídeos (${flight.videos.length})`);
     const byV = new Map((flight.mediaMatches || []).filter((r) => r.videoN).map((r) => [r.videoN, r]));
-    R.table(
-      [{ t: "Nº", w: 7 }, { t: "Início", w: 14 }, { t: "Fim", w: 14 }, { t: "Duração", w: 16 }, { t: "Arquivo", w: 26 }, { t: `Início E (m) ${zl}`, w: 22, right: true }, { t: `Início N (m) ${zl}`, w: 24, right: true }, { t: "Altura", w: 12, right: true }],
-      flight.videos.map((v) => { const a = v.points[0], b = v.points.at(-1); return [v.n, fmtTime(a.t, tz), fmtTime(b.t, tz), fmtDuration(v.duration), byV.get(v.n)?.media.name || "—", a.utmE != null ? nf(a.utmE, 1) : "—", a.utmN != null ? nf(a.utmN, 1) : "—", `${nf(a.height, 1)} m`]; })
-    );
+    C.videos = {
+      title: `Vídeos (${flight.videos.length})`,
+      cols: [{ t: "Nº", w: 7 }, { t: "Início", w: 14 }, { t: "Fim", w: 14 }, { t: "Duração", w: 16 }, { t: "Arquivo", w: 26 }, { t: `Início E (m) ${zl}`, w: 22, right: true }, { t: `Início N (m) ${zl}`, w: 24, right: true }, { t: "Altura", w: 12, right: true }],
+      rows: flight.videos.map((v) => { const a = v.points[0], b = v.points.at(-1); return [v.n, fmtTime(a.t, tz), fmtTime(b.t, tz), fmtDuration(v.duration), byV.get(v.n)?.media.name || "—", a.utmE != null ? nf(a.utmE, 1) : "—", a.utmN != null ? nf(a.utmN, 1) : "—", `${nf(a.height, 1)} m`].map(String); }),
+    };
   }
 
-  // método
-  R.h1("Notas de método");
   const fovSrc = [...new Set((an?.shots || []).map((x) => x.fov?.src).filter(Boolean))].join("; ");
-  R.p([
+  C.notes = [
     `Dados extraídos do registro de voo gravado pelo aplicativo do drone (log versão ${opt.logVersion ?? "—"}). Altura barométrica, relativa ao ponto de decolagem. Velocidades e posições conforme o GNSS da aeronave.`,
     `Coordenadas planas em SIRGAS 2000 / UTM ${zl}${epsg ? ` (EPSG ${epsg})` : ""}, zona do ponto de decolagem aplicada a todo o voo. As posições do GNSS da aeronave (WGS 84) foram tratadas como SIRGAS 2000; a diferença entre os dois referenciais é de poucos centímetros, abaixo da precisão do GNSS do drone.`,
     an?.nPrints ? `Área no solo de cada foto calculada pela altura do drone, inclinação e direção da câmera no instante do disparo e pelo ângulo de visão da câmera (${fovSrc}), supondo terreno plano no nível da decolagem. Em terreno acidentado a área real é menor nas partes mais altas e maior nas mais baixas. A área fotografada total é a união das áreas das fotos ${an.basis === "verticais" ? "verticais ou quase verticais (câmera a -45° ou mais para baixo)" : "disponíveis"}, calculada em grade de ${nf(an.coverage.cell, 2)} m.` : "",
     an?.areasLL.length ? "Áreas de referência importadas pelo usuário (KML/KMZ/GeoJSON); áreas calculadas em projeção UTM na mesma zona do voo." : "",
     (flight.mediaMatches || []).length ? "Fotos e vídeos da galeria associados aos disparos e gravações do registro de voo pelo horário de captura gravado nos arquivos." : "",
-  ].filter(Boolean).join("\n\n"), 8.5, 70);
+  ].filter(Boolean);
 
-  // responsável
-  if (opt.author) {
+  C.author = opt.author || "";
+
+  const withImg = (an?.shots || []).filter((sh) => sh.r?.media.photo).concat((flight.mediaMatches || []).filter((r) => r.videoN && r.media.photo).map((r) => ({ video: r, p: r.point })))
+    .sort((a, b) => (a.p?.t ?? 0) - (b.p?.t ?? 0));
+  C.annex = !opt.annex ? [] : withImg.map((it) => {
+    const r = it.r || it.video;
+    const ph = r.media.photo;
+    let cap;
+    if (it.video) {
+      const v = flight.videos.find((x) => x.n === r.videoN), a = v.points[0];
+      cap = [`Vídeo ${v.n} — ${r.media.name} — ${fmtDateTime(a.t, tz)} a ${fmtTime(v.points.at(-1).t, tz)} (${fmtDuration(v.duration)})`, `Início: E ${nf(a.utmE, 1)} · N ${nf(a.utmN, 1)} (UTM ${zl}) · altura ${nf(a.height, 1)} m · quadro do vídeo`];
+    } else {
+      const p = it.p, fp = it.footprint;
+      cap = [`${it.n != null ? `Foto ${it.n}` : "Foto"} — ${r.media.name} — ${fmtDateTime(p.t, tz)}`,
+        `E ${nf(p.utmE, 1)} · N ${nf(p.utmN, 1)} (UTM ${zl}) · altura ${nf(p.height, 1)} m${fp ? ` · câmera ${nf(fp.pitch, 0)}° · direção ${nf(fp.yaw, 0)}° (${cardinal(fp.yaw)}) · área no solo ${nf(fp.area, 0)} m²` : ""}`];
+    }
+    return { bytes: ph.bytes, w: ph.w, h: ph.h, cap };
+  });
+
+  C.footer = `Gerado em ${fmtDateTime(Date.now(), tz)} pelo app Voos DJI ${opt.appVersion || ""} a partir do registro de voo do drone.`;
+  return C;
+}
+
+export async function buildReport(flight, opt) {
+  const jsPDF = await loadJsPDF();
+  const R = makeDoc(jsPDF);
+  R.tz = opt.tz;
+  const doc = R.doc;
+
+  const mapW = MM.W - 2 * MM.M, mapH = 118;
+  const m = await renderMap(flight, opt, 1500, Math.round(1500 * (mapH / mapW)));
+  const C = reportContent(flight, opt, m.scale);
+
+  // cabeçalho
+  doc.setFillColor(15, 23, 32); doc.rect(0, 0, MM.W, 24, "F");
+  doc.setTextColor(150, 190, 230); doc.setFont("helvetica", "normal"); doc.setFontSize(8);
+  doc.text(C.kicker, MM.M, 8);
+  doc.setTextColor(255); doc.setFont("helvetica", "bold"); doc.setFontSize(15);
+  doc.text(C.title, MM.M, 16);
+  doc.setFont("helvetica", "normal"); doc.setFontSize(8); doc.setTextColor(190);
+  doc.text(C.subtitle, MM.M, 21);
+  R.y = 28;
+
+  // mapa
+  doc.addImage(m.jpg, "JPEG", MM.M, R.y, mapW, mapH);
+  doc.setDrawColor(150); doc.setLineWidth(0.2); doc.rect(MM.M, R.y, mapW, mapH);
+  R.y += mapH + 2;
+  // legenda
+  doc.setFontSize(7); doc.setFont("helvetica", "normal"); doc.setTextColor(80);
+  let lx = MM.M;
+  for (const { rgb, label, kind } of C.legend) {
+    if (kind === "box") { doc.setFillColor(...rgb); doc.rect(lx, R.y, 3.2, 2.2, "F"); }
+    else if (kind === "circle") { doc.setFillColor(...rgb); doc.setDrawColor(0); doc.circle(lx + 1.5, R.y + 1.1, 1.2, "FD"); }
+    else { doc.setDrawColor(...rgb); doc.setLineWidth(0.6); doc.setLineDashPattern([1, 0.6], 0); doc.line(lx, R.y + 1.1, lx + 3.2, R.y + 1.1); doc.setLineDashPattern([], 0); }
+    doc.text(label, lx + 4.2, R.y + 2); lx += doc.getTextWidth(label) + 8;
+  }
+  R.y += 6;
+
+  R.h1("Resumo do voo");
+  R.kv(C.summary);
+
+  R.h1("Perfil de altura", 52);
+  profileChart(R, flight);
+
+  if (C.photos) {
+    R.h1(C.photos.title, 20);
+    R.table(C.photos.cols, C.photos.rows);
+    if (C.photos.footnote) R.p(C.photos.footnote, 7.5, 110);
+  }
+  if (C.videos) {
+    R.h1(C.videos.title);
+    R.table(C.videos.cols, C.videos.rows);
+  }
+
+  R.h1("Notas de método");
+  R.p(C.notes.join("\n\n"), 8.5, 70);
+
+  if (C.author) {
     R.need(26); R.y += 10;
     doc.setDrawColor(80); doc.setLineWidth(0.3); doc.line(MM.M + 40, R.y, MM.W - MM.M - 40, R.y);
     doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.setTextColor(40);
-    doc.text(opt.author, MM.W / 2, R.y + 5, { align: "center" });
+    doc.text(C.author, MM.W / 2, R.y + 5, { align: "center" });
     doc.setFontSize(7.5); doc.setTextColor(110); doc.text("Responsável técnico", MM.W / 2, R.y + 9, { align: "center" });
     R.y += 14;
   }
 
-  // anexo fotográfico
-  const withImg = (an?.shots || []).filter((sh) => sh.r?.media.photo).concat((flight.mediaMatches || []).filter((r) => r.videoN && r.media.photo).map((r) => ({ video: r, p: r.point })))
-    .sort((a, b) => (a.p?.t ?? 0) - (b.p?.t ?? 0));
-  if (opt.annex && withImg.length) {
+  if (C.annex.length) {
     doc.addPage(); R.y = MM.M;
     R.h1("Anexo fotográfico");
     const W = MM.W - 2 * MM.M;
-    for (const it of withImg) {
-      const r = it.r || it.video;
-      const ph = r.media.photo;
-      const ar = ph.w / ph.h;
-      const maxH = 108; // duas fotos por página
-      const ih = Math.min(maxH, W / ar), iw = ih * ar;
+    for (const a of C.annex) {
+      const ar = a.w / a.h;
+      const ih = Math.min(108, W / ar), iw = ih * ar; // duas fotos por página
       const capH = 12;
       R.need(ih + capH + 4);
-      const ix = MM.M + (W - iw) / 2;
-      doc.addImage(ph.bytes, "JPEG", ix, R.y, iw, ih, undefined, "FAST");
+      doc.addImage(a.bytes, "JPEG", MM.M + (W - iw) / 2, R.y, iw, ih, undefined, "FAST");
       R.y += ih + 1.5;
-      let cap;
-      if (it.video) {
-        const v = flight.videos.find((x) => x.n === r.videoN), a = v.points[0];
-        cap = [`Vídeo ${v.n} — ${r.media.name} — ${fmtDateTime(a.t, tz)} a ${fmtTime(v.points.at(-1).t, tz)} (${fmtDuration(v.duration)})`, `Início: E ${nf(a.utmE, 1)} · N ${nf(a.utmN, 1)} (UTM ${zl}) · altura ${nf(a.height, 1)} m · quadro do vídeo`];
-      } else {
-        const p = it.p, fp = it.footprint;
-        cap = [`${it.n != null ? `Foto ${it.n}` : "Foto"} — ${r.media.name} — ${fmtDateTime(p.t, tz)}`,
-          `E ${nf(p.utmE, 1)} · N ${nf(p.utmN, 1)} (UTM ${zl}) · altura ${nf(p.height, 1)} m${fp ? ` · câmera ${nf(fp.pitch, 0)}° · direção ${nf(fp.yaw, 0)}° (${cardinal(fp.yaw)}) · área no solo ${nf(fp.area, 0)} m²` : ""}`];
-      }
-      doc.setFont("helvetica", "bold"); doc.setFontSize(8.5); doc.setTextColor(30); doc.text(cap[0], MM.M, R.y + 3);
-      doc.setFont("helvetica", "normal"); doc.setFontSize(7.8); doc.setTextColor(90); doc.text(doc.splitTextToSize(cap[1], W), MM.M, R.y + 7);
+      doc.setFont("helvetica", "bold"); doc.setFontSize(8.5); doc.setTextColor(30); doc.text(a.cap[0], MM.M, R.y + 3);
+      doc.setFont("helvetica", "normal"); doc.setFontSize(7.8); doc.setTextColor(90); doc.text(doc.splitTextToSize(a.cap[1], W), MM.M, R.y + 7);
       R.y += capH + 4;
     }
   }
 
-  // rodapé
   const n = doc.getNumberOfPages();
-  const gen = fmtDateTime(Date.now(), tz);
   for (let i = 1; i <= n; i++) {
     doc.setPage(i);
     doc.setFont("helvetica", "normal"); doc.setFontSize(7); doc.setTextColor(140);
-    doc.text(`Gerado em ${gen} pelo app Voos DJI ${opt.appVersion || ""} a partir do registro de voo do drone.`, MM.M, MM.H - 7);
+    doc.text(C.footer, MM.M, MM.H - 7);
     doc.text(`Página ${i} de ${n}`, MM.W - MM.M, MM.H - 7, { align: "right" });
   }
   return new Uint8Array(doc.output("arraybuffer"));

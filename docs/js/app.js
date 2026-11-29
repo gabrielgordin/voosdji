@@ -10,7 +10,7 @@ import { applyUTM, analyze } from "./analysis.js";
 import { utmLabel, epsgSirgas, toUTM, utmZoneOf, polyToUTM, polyArea } from "./geo.js";
 import { readAreaFile } from "./areas.js";
 
-const APP_VERSION = "1.3.0";
+const APP_VERSION = "1.4.0";
 const nf = fmt.nf;
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Sao_Paulo";
 const $ = (s, el = document) => el.querySelector(s);
@@ -257,7 +257,8 @@ function exportEntry(entry, act) {
   if (act === "dl-kml") return download(makeFile(toKML(f, o), name, "kml"));
   if (act === "dl-geojson") return download(makeFile(toGeoJSON(f, o), name, "geojson"));
   if (act === "dl-csv") return download(makeFile(toCSV(f, { ...o, csvStep: 1 }), name, "csv"));
-  if (act === "report") return makeReport(entry);
+  if (act === "report") return makeReport(entry, "pdf");
+  if (act === "report-docx") return makeReport(entry, "docx");
 }
 
 // ---------- fluxo principal ----------
@@ -511,14 +512,22 @@ $("#areaList").addEventListener("click", (ev) => {
 renderAreas();
 
 // ---------- relatório PDF (carregado só quando usado) ----------
-async function makeReport(entry) {
-  const btn = $("[data-act=report]", entry.el);
+async function makeReport(entry, kind = "pdf") {
+  const btn = $(`[data-act=${kind === "docx" ? "report-docx" : "report"}]`, entry.el);
   const old = btn.textContent;
-  btn.disabled = true; btn.textContent = "Gerando relatório…";
+  btn.disabled = true; btn.textContent = "Gerando…";
   try {
-    const { buildReport } = await import("./report.js");
-    const bytes = await buildReport(entry.flight, { tz: TZ, author: cfg.author, annex: cfg.annex, colorBy: cfg.colorBy, footprints: cfg.footprints, appVersion: APP_VERSION, logVersion: entry.version });
-    await share(new File([bytes], `Relatorio_${baseName(entry.flight, TZ)}.pdf`, { type: "application/pdf" }));
+    const o = { tz: TZ, author: cfg.author, annex: cfg.annex, colorBy: cfg.colorBy, footprints: cfg.footprints, appVersion: APP_VERSION, logVersion: entry.version };
+    const name = `Relatorio_${baseName(entry.flight, TZ)}`;
+    if (kind === "docx") {
+      const { buildReportDocx } = await import("./report-docx.js");
+      const bytes = await buildReportDocx(entry.flight, o);
+      await share(new File([bytes], `${name}.docx`, { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }));
+    } else {
+      const { buildReport } = await import("./report.js");
+      const bytes = await buildReport(entry.flight, o);
+      await share(new File([bytes], `${name}.pdf`, { type: "application/pdf" }));
+    }
   } catch (e) {
     console.error(e);
     alert("Não consegui gerar o relatório: " + (e?.message || e));

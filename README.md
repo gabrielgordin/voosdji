@@ -72,6 +72,8 @@ Em **Áreas de referência → importar**, carregue o polígono da propriedade, 
 ### Relatório PDF
 O botão **Relatório PDF** de cada voo gera, no próprio iPhone, um relatório A4 com: mapa sobre imagem de satélite (trajetória, fotos numeradas, área fotografada, áreas de referência, escala e norte), resumo do voo, perfil de altura, tabela de fotos com UTM, vídeos, notas de método, assinatura do responsável técnico (configurável em ⚙︎) e anexo fotográfico com as fotos da galeria (2 por página).
 
+O botão **Relatório Word** gera o mesmo relatório em `.docx`, para editar à vontade: usa os estilos do Word (Título, Título 1, Legenda, Notes…), então mudar a fonte ou a cor de um estilo muda o documento inteiro; as tabelas são tabelas de verdade e o mapa, o perfil e as fotos são imagens que podem ser trocadas ou redimensionadas.
+
 ### Altitude no KML
 - **Absoluta (padrão):** elevação do terreno no ponto de decolagem (Open-Meteo) + altura do drone. Representa corretamente o voo em terreno acidentado.
 - **Relativa ao solo:** altura do drone aplicada sobre o terreno de cada ponto (erra em morros).
